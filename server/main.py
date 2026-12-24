@@ -63,7 +63,7 @@ async def create_job(
         raise HTTPException(400, f"unknown pose_backend '{pose_backend}'")
 
     job_id = uuid4().hex[:12]
-    job = Job(job_id, preset, pose_backend)
+    job = Job(job_id, preset, pose_backend, name=Path(video.filename or "").stem[:80])
     if not pipeline.try_start(job):
         raise HTTPException(409, "a job is already running")
 
@@ -92,6 +92,42 @@ async def create_job(
     return {"job_id": job_id}
 
 
+def _discover() -> None:
+    """Pick up scenes from earlier sessions and from the command line."""
+    for work in pipeline.saved_job_dirs():
+        if work.name not in JOBS and (job := pipeline.load(work)):
+            JOBS[job.id] = job
+
+
+def _find(job_id: str) -> Job:
+    if job_id not in JOBS:
+        _discover()
+    if job_id not in JOBS:
+        raise HTTPException(404, "job not found")
+    return JOBS[job_id]
+
+
+@app.get("/api/jobs")
+def list_jobs():
+    """Finished jobs, newest first. Just enough of each to draw a list."""
+    _discover()
+    keys = ("job_id", "name", "preset", "created", "seconds", "stage", "thumb_url")
+    states = [job.snapshot()[0] for job in list(JOBS.values()) if not job.running]
+    return sorted(({k: s.get(k) for k in keys} for s in states),
+                  key=lambda s: s["created"] or 0, reverse=True)
+
+
+@app.delete("/api/jobs/{job_id}")
+def delete_job(job_id: str):
+    """Delete a job and everything in its folder, including the uploaded video."""
+    job = _find(job_id)
+    if job.running:
+        raise HTTPException(409, "job is still running")
+    shutil.rmtree(job.work)
+    JOBS.pop(job_id, None)
+    return {"deleted": job_id}
+
+
 @app.get("/api/health")
 def health():
     """Whether the tools a reconstruction needs are working, and how to fix them if not."""
@@ -106,18 +142,14 @@ async def active_job():
 
 @app.get("/api/jobs/{job_id}")
 async def get_job(job_id: str):
-    job = JOBS.get(job_id)
-    if job is None:
-        raise HTTPException(404, "job not found")
+    job = _find(job_id)
     state, _ = job.snapshot()
     return state
 
 
 @app.get("/api/jobs/{job_id}/events")
 async def job_events(job_id: str, request: Request):
-    job = JOBS.get(job_id)
-    if job is None:
-        raise HTTPException(404, "job not found")
+    job = _find(job_id)
 
     async def stream():
         last_version = None
@@ -142,9 +174,7 @@ async def job_events(job_id: str, request: Request):
 
 @app.post("/api/jobs/{job_id}/cancel")
 async def cancel_job(job_id: str):
-    job = JOBS.get(job_id)
-    if job is None:
-        raise HTTPException(404, "job not found")
+    job = _find(job_id)
     job.cancel()
     state, _ = job.snapshot()
     return state
@@ -152,9 +182,7 @@ async def cancel_job(job_id: str):
 
 @app.get("/api/jobs/{job_id}/files/{path:path}")
 async def job_file(job_id: str, path: str):
-    job = JOBS.get(job_id)
-    if job is None:
-        raise HTTPException(404, "job not found")
+    job = _find(job_id)
     root = job.work.resolve()
     target = (root / path).resolve()
     if root not in target.parents and target != root:

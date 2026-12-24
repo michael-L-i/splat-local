@@ -82,10 +82,15 @@ def run(job, work: Path, preset):
                 im.thumbnail((preset.max_resolution, preset.max_resolution), Image.LANCZOS)
                 im.save(path)
 
+    with Image.open(image_files[len(image_files) // 2]) as im:
+        im.thumbnail((480, 480), Image.LANCZOS)
+        im.save(work / "thumb.jpg")
+
     stride = max(1, len(image_files) // 8)
     sample = [job.file_url(f"frames/{p.name}") for p in image_files[::stride][:8]]
 
     job.update(
+        thumb_url=job.file_url("thumb.jpg"),
         frames={"count": len(image_files), "sample": sample},
         progress=1.0,
         message=f"extracted {len(image_files)} frames",

@@ -43,6 +43,17 @@ Two ways to run it:
 - **You watch it build.** Training checkpoints stream straight into the browser viewer, so the scene sharpens from fog into a real space in real time instead of a progress bar.
 - **Quality that holds up.** COLMAP-grade poses + a Metal-native trainer that matches CUDA gsplat output, not a lightweight approximation.
 
+## What you get
+
+| File | For |
+|---|---|
+| `flythrough.mp4` | A video tour along the path you filmed, smoothed. Post it anywhere |
+| `scene.html` | The scene and a viewer in one file. Send it to someone; it opens offline |
+| `scene.ply` | Full quality, SH3. Opens in SuperSplat, Blender add-ons and other editors |
+| `scene.spz` | The same scene, compressed |
+
+Every scene stays in the app's list until you delete it.
+
 ## How it works
 
 ```
@@ -63,6 +74,12 @@ video ──▶ sharp frames ──▶ camera poses ──▶ splat training ─
 ```bash
 ./setup.sh        # installs ffmpeg/uv if missing, syncs Python env, fetches/builds Brush
 ./run.sh          # serves http://127.0.0.1:8000
+```
+
+Or skip the app and reconstruct one video from the terminal:
+
+```bash
+./run.sh walkthrough.mp4 --preset fast     # results land in ./walkthrough-splat/
 ```
 
 Something not working? `./run.sh doctor` runs every tool the pipeline needs and prints the fix for any that fail.

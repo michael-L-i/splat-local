@@ -32,6 +32,7 @@ const MOBILE = window.matchMedia?.("(pointer: coarse)").matches ?? false;
 const LOD_SPLAT_COUNT = MOBILE ? 4e5 : 1.5e6; // per-frame splat budget
 
 const HOME_POSITION = new THREE.Vector3(2.2, 1.4, 3.2);
+const HOME_FOV = 50;
 const DEFAULT_RADIUS = 3;
 
 // --- render scheduling -------------------------------------------------------
@@ -108,7 +109,7 @@ export function createRig(canvas, { idleSpin = false } = {}) {
   world.rotation.x = Math.PI;
   scene.add(world);
 
-  const camera = new THREE.PerspectiveCamera(50, 1, 0.01, 1000);
+  const camera = new THREE.PerspectiveCamera(HOME_FOV, 1, 0.01, 1000);
   camera.position.copy(HOME_POSITION);
 
   // No MSAA: splats are alpha-blended point sprites with no geometric edges for
@@ -314,6 +315,7 @@ export function createRig(canvas, { idleSpin = false } = {}) {
     resetView() {
       radius = DEFAULT_RADIUS;
       camera.position.copy(HOME_POSITION);
+      camera.fov = HOME_FOV;
       camera.near = 0.01;
       camera.far = 1000;
       camera.updateProjectionMatrix();

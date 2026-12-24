@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ..pipeline import JobCancelled, run_subprocess
+from . import flythrough
 
 # Pinned, along with the formats below. An unpinned npx picks up new major output formats the
 # day they ship: 3.x started writing SOG v3 and SPZ v4 by default, which the vendored Spark
@@ -28,6 +29,10 @@ _ARCHIVE_NAMES = ("scene.ply", "scene.spz")
 # The view artifact is what the browser loads: same splats, compressed and reordered so they
 # are quick to load and render.
 _VIEW_NAME = "scene-view.sog"
+
+# For sharing: the scene and a viewer in one HTML file that works offline, and a video.
+_HTML_NAME = "scene.html"
+_VIDEO_NAME = "flythrough.mp4"
 
 
 def _step_of(p: Path) -> int:
@@ -77,6 +82,34 @@ def _stats(job, path: Path) -> dict | None:
     return {"gaussians": data.get("numGaussians"), "fill_ratio": lods[0].get("fillRatio")}
 
 
+def _share(job, scene: Path, exports_dir: Path, cameras: list[dict]) -> list[Path]:
+    """Build the files meant for sending to someone. Extras: a failure here only skips them."""
+    made = []
+    job.update(message="building shareable page", progress=0.7)
+    settings = exports_dir / ".viewer-settings.json"
+    settings.write_text(json.dumps(flythrough.viewer_settings(cameras)))
+    try:
+        if _transform(job, _HTML_NAME, [
+            "--viewer-settings", str(settings),
+            str(scene),
+            "--filter-nan",
+            str(exports_dir / _HTML_NAME),
+        ]):
+            made.append(exports_dir / _HTML_NAME)
+    finally:
+        settings.unlink(missing_ok=True)
+
+    job.update(message="rendering fly-through video", progress=0.75)
+    try:
+        flythrough.render_video(job, _NPX_CMD, scene, cameras, exports_dir / _VIDEO_NAME)
+        made.append(exports_dir / _VIDEO_NAME)
+    except JobCancelled:
+        raise
+    except Exception:
+        job.update(message="fly-through video failed, skipping")
+    return made
+
+
 def run(job, work: Path, preset):
     checkpoints = sorted((work / "checkpoints").glob("export_*.ply"), key=_step_of)
     if not checkpoints:
@@ -114,18 +147,22 @@ def run(job, work: Path, preset):
         if view_ok:
             files.append(view_path)
 
-        job.update(message="measuring artifacts", progress=0.8)
+        cameras = job.snapshot()[0].get("cameras") or []
+        shared = _share(job, scene_ply, exports_dir, cameras) if len(cameras) > 1 else []
+
+        job.update(message="measuring artifacts", progress=0.9)
         for path in files:
             measured = _stats(job, path)
             if measured:
                 stats[path.name] = measured
+        files += shared
 
         state, _ = job.snapshot()
         if view_ok and view_path.is_file() and state.get("checkpoint"):
             # Hand the viewer the lightened scene. The download links are untouched.
             job.update(checkpoint={**state["checkpoint"], "url": job.file_url(f"exports/{_VIEW_NAME}")})
 
-    job.update(message="collecting artifacts", progress=0.9)
+    job.update(message="collecting artifacts", progress=0.95)
 
     # Only advertise this run's successful artifacts, archive first.
     artifacts = [
@@ -137,4 +174,9 @@ def run(job, work: Path, preset):
         }
         for p in files
     ]
+    # Every earlier checkpoint only existed to be watched. At ~100 MB each they are most of
+    # what a finished job weighs.
+    for old in checkpoints[:-1]:
+        old.unlink(missing_ok=True)
+
     job.update(artifacts=artifacts, progress=1.0, message="export complete")

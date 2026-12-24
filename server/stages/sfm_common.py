@@ -25,6 +25,15 @@ def write_sparse_ply(path: Path, recon) -> None:
 
 def cameras_json(recon) -> list[dict]:
     """Cam-to-world poses in capture order, so they can be followed as a path."""
+    lenses = {
+        camera_id: {
+            "width": cam.width,
+            "height": cam.height,
+            # vertical, in degrees
+            "fov": round(float(2 * np.degrees(np.arctan(cam.height / 2 / cam.mean_focal_length()))), 3),
+        }
+        for camera_id, cam in recon.cameras.items()
+    }
     cameras = []
     for image in sorted(recon.images.values(), key=lambda im: im.name):
         if not image.has_pose:
@@ -34,6 +43,7 @@ def cameras_json(recon) -> list[dict]:
         cameras.append({
             "position": world_from_cam.translation.tolist(),
             "rotation": [qw, qx, qy, qz],
+            **lenses[image.camera_id],
         })
     return cameras
 

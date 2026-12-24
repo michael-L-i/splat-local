@@ -1,8 +1,10 @@
 import asyncio
+import json
 import os
 import signal
 import subprocess
 import threading
+import time
 import traceback
 from pathlib import Path
 
@@ -11,6 +13,7 @@ from . import presets
 JOBS_DIR = Path("jobs")
 
 TERMINAL_STAGES = ("done", "error", "cancelled")
+STATE_FILE = "job.json"
 
 
 class JobCancelled(Exception):
@@ -18,7 +21,7 @@ class JobCancelled(Exception):
 
 
 class Job:
-    def __init__(self, job_id: str, preset_name: str, pose_backend: str):
+    def __init__(self, job_id: str, preset_name: str, pose_backend: str, name: str = ""):
         self.id = job_id
         self.work = JOBS_DIR / job_id
         self.preset_name = preset_name
@@ -30,6 +33,11 @@ class Job:
         self.version = 0
         self.state = {
             "job_id": job_id,
+            "name": name or job_id,
+            "preset": preset_name,
+            "created": time.time(),
+            "seconds": None,
+            "thumb_url": None,
             "stage": "frames",
             "progress": 0.0,
             "message": "queued",
@@ -53,6 +61,17 @@ class Job:
     def snapshot(self):
         with self._lock:
             return dict(self.state), self.version
+
+    def save(self) -> None:
+        """Write the job's state beside its files, so the scene outlives this process."""
+        state, _ = self.snapshot()
+        target = self.work / STATE_FILE
+        partial = target.with_suffix(".tmp")
+        try:
+            partial.write_text(json.dumps({"pid": os.getpid(), "state": state}))
+            partial.replace(target)
+        except OSError:
+            pass  # a full disk must not take the reconstruction down with it
 
     @property
     def running(self) -> bool:
@@ -194,19 +213,86 @@ def _run_sync(job: Job):
         ("train", train_brush.run),
         ("export", export_stage.run),
     ]
+    started = time.time()
     try:
         for name, fn in stages:
             job.check_cancelled()
             job.update(stage=name, progress=0.0, message=f"starting {name}")
+            job.save()
             fn(job, job.work, job.preset)
         job.check_cancelled()
-        job.update(stage="done", progress=1.0, message="done")
+        job.update(stage="done", progress=1.0, message="done", seconds=round(time.time() - started))
     except JobCancelled:
         job.update(stage="cancelled", message="cancelled")
     except Exception as exc:
         log = _write_error_log(job, exc)
         reason = _describe(exc)
         job.update(stage="error", error=f"{reason}\n\nFull log: {log}" if log else reason, message=reason)
+
+
+    job.save()
+
+
+def _alive(pid) -> bool:
+    try:
+        os.kill(int(pid), 0)
+    except (ProcessLookupError, TypeError, ValueError):
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def load(work: Path) -> Job | None:
+    """The job saved in a folder, or None if there is nothing to show for it."""
+    try:
+        saved = json.loads((work / STATE_FILE).read_text())
+        state = saved["state"]
+    except FileNotFoundError:
+        return _adopt(work)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if state.get("stage") not in TERMINAL_STAGES:
+        if _alive(saved.get("pid")):
+            return None  # still running, here or from the command line
+        state.update(stage="error", error="The app was closed before this finished.")
+    preset = state.get("preset")
+    job = Job(work.name, preset if preset in presets.PRESETS else presets.DEFAULT_PRESET, "colmap")
+    job.work = work
+    job.update(**state)
+    return job
+
+
+def _adopt(work: Path) -> Job | None:
+    """Scenes made before jobs were saved: list them from the files they left behind."""
+    files = sorted((work / "exports").glob("scene*"))
+    scene = work / "exports" / "scene.ply"
+    if scene not in files:
+        return None
+    job = Job(work.name, presets.DEFAULT_PRESET, "colmap")
+    job.work = work
+    frames = sorted((work / "frames").glob("*.jpg"))
+    sog = [f for f in files if f.suffix == ".sog"]
+    shown = sog[0] if sog else scene
+    video = next(work.glob("input.*"), None)
+    job.update(
+        stage="done", progress=1.0, message="done", preset=None,
+        created=scene.stat().st_mtime,
+        input_url=job.file_url(video.name) if video else None,
+        thumb_url=job.file_url(f"frames/{frames[len(frames) // 2].name}") if frames else None,
+        sparse_url=job.file_url("sparse.ply") if (work / "sparse.ply").is_file() else None,
+        checkpoint={"url": job.file_url(f"exports/{shown.name}"), "step": None, "total_steps": None},
+        artifacts=[{"name": f.name, "url": job.file_url(f"exports/{f.name}"), "bytes": f.stat().st_size}
+                   for f in files],
+    )
+    return job
+
+
+def saved_job_dirs() -> list[Path]:
+    # "_eval" and "_bench" hold development runs, not scenes.
+    if not JOBS_DIR.is_dir():
+        return []
+    return [d for d in JOBS_DIR.iterdir() if d.is_dir() and not d.name.startswith(("_", "."))]
 
 
 async def start(job: Job):
