@@ -35,12 +35,12 @@ function showFrusta(on) {
 
 frustaCheckbox.addEventListener("change", () => showFrusta(frustaCheckbox.checked));
 tourBtn.addEventListener("click", () => {
-  if (viewer.touring) return viewer.stopTour();
+  if (viewer.tour.touring) return viewer.tour.stop();
   showFrusta(false); // the tour flies straight through them
-  viewer.startTour();
+  viewer.tour.start();
   tourBtn.blur(); // so WASD goes to the viewer, not the button
 });
-viewer.onTourChange((on) => { tourBtn.textContent = on ? "\u25a0 stop" : "\u25b6 tour"; });
+viewer.tour.onChange((on) => { tourBtn.textContent = on ? "\u25a0 stop" : "\u25b6 tour"; });
 
 function humanSize(bytes) {
   if (bytes == null) return "";

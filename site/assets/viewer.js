@@ -6,6 +6,7 @@
 import * as THREE from "three";
 import { SplatMesh } from "@sparkjsdev/spark";
 import { createRig, LOD, PRECISION, percentile } from "splat-viewer/core.js";
+import { createTour } from "splat-viewer/tour.js";
 
 // Spark's SplatFileType values, keyed by extension. Needed because blob URLs
 // (drag-and-drop) carry no extension for Spark to sniff.
@@ -23,10 +24,11 @@ export function fileTypeFor(name) {
   return FILE_TYPES[ext] || null;
 }
 
-export function createViewer(canvas, { idleSpin = false } = {}) {
-  const rig = createRig(canvas, { idleSpin });
+export function createViewer(canvas) {
+  const rig = createRig(canvas);
   const { world, camera, controls } = rig;
 
+  const tour = createTour(rig, canvas);
   let splat = null;
 
   // Frame the camera on a local-space (pre-flip) bounding box.
@@ -121,7 +123,8 @@ export function createViewer(canvas, { idleSpin = false } = {}) {
     return true;
   }
 
-  async function loadSplat(url, fileType) {
+  // cameras, when the scene has them, put the first view where the footage was shot.
+  async function loadSplat(url, fileType, cameras = null) {
     // nonLod keeps the un-decimated splats alongside the LOD tree; fitToSplat
     // samples them for framing, and without it the base PackedSplats comes back
     // empty and framing would silently fall back to the default pose.
@@ -132,7 +135,9 @@ export function createViewer(canvas, { idleSpin = false } = {}) {
     world.add(mesh);
     if (splat) { world.remove(splat); splat.dispose(); }
     splat = mesh;
-    fitToSplat(mesh);
+    fitToSplat(mesh); // also sets the scale that flying and orbiting use
+    tour.setCameras(cameras);
+    tour.showStart();
     // fitToSplat moves the camera and calls controls.update() itself, so the
     // rig's own change check has already been satisfied by the time the loop
     // next runs — the new mesh and the new framing both need announcing.
@@ -142,8 +147,9 @@ export function createViewer(canvas, { idleSpin = false } = {}) {
 
   function clear() {
     if (splat) { world.remove(splat); splat.dispose(); splat = null; }
+    tour.setCameras(null);
     rig.resetView();
   }
 
-  return { loadSplat, clear, stopSpin: rig.stopSpin };
+  return { loadSplat, clear, tour };
 }
