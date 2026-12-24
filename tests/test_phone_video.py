@@ -1,8 +1,10 @@
+import importlib.util
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -77,6 +79,21 @@ class FrameTests(unittest.TestCase):
         path.write_text("hello")
         with self.assertRaisesRegex(RuntimeError, "could not read this video"):
             frames._measured_duration(path)
+
+
+@unittest.skipUnless(importlib.util.find_spec("torch"), "needs the da3 dependency group")
+class SlicedAttentionTests(unittest.TestCase):
+    def test_same_result_as_computing_it_whole(self):
+        import torch
+
+        from server.stages import da3_cli
+
+        q, k, v = (torch.randn(2, 4, 300, 16) for _ in range(3))
+        mask = torch.rand(1, 1, 300, 300) > 0.3
+        with patch.object(da3_cli, "_MAX_BYTES", 8 * 300 * 4 * 64):
+            for m in (None, mask):
+                out = da3_cli.sliced_attention(q, k, v, attn_mask=m)
+                torch.testing.assert_close(out, da3_cli._whole(q, k, v, attn_mask=m))
 
 
 if __name__ == "__main__":

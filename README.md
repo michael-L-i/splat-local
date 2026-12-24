@@ -135,12 +135,13 @@ Why the gate exists, what it checks, and the held-out-view PSNR behind the defau
 ## Capture tips (quality lives and dies here)
 
 - Move **slowly** in an orbit/arc with lots of overlap; end near where you started (loop closure).
+- iPhone HDR video works as it is; the colours are converted for you.
 - Lock exposure/white balance if you can; 4K 60 fps gives the frame picker more sharp frames.
 - Avoid moving subjects, whip pans, and textureless walls/sky-only shots.
 
 ## Notes
 
-- Optional DA3 pose backend: `uv sync --group da3` (Python 3.12 venv, installs PyTorch). Uses `depth-anything/DA3-LARGE` by default; override with `DA3_MODEL=depth-anything/DA3-SMALL ./run.sh` for speed.
+- Optional DA3 pose backend, for footage COLMAP cannot solve: `uv sync --group da3` (installs PyTorch), then `./run.sh video.mp4 --poses da3`. Where COLMAP does work, use COLMAP: on the demo clip it scored 35.7 dB on held-out frames against 26.7 for DA3, and DA3 took about 4 minutes to place 90 cameras instead of 20 seconds. `DA3_MODEL=depth-anything/DA3-SMALL` is faster than the default `DA3-LARGE`; check each model's licence on its Hugging Face page before commercial use.
 - Optional `.spz` archive + `.sog` viewer export uses `npx @playcanvas/splat-transform` (needs Node 22+). Without it you still get the raw `scene.ply`.
 - Why not LingBot-World? It's an image→video *world generator* (28B params, CUDA-only, no 3D output) — the wrong tool for video→3D reconstruction, and it can't run on a Mac. This project uses the reconstruction stack that modern world-model papers themselves use for geometry.
 
