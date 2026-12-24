@@ -5,7 +5,7 @@
 // them. Scene setup, navigation and the frame loop come from the shared rig.
 import * as THREE from "three";
 import { SplatMesh } from "@sparkjsdev/spark";
-import { createRig, LOD, percentile } from "splat-viewer/core.js";
+import { createRig, LOD, PRECISION, percentile } from "splat-viewer/core.js";
 import { parsePLYAsync } from "splat-viewer/ply.js";
 
 export function createViewer(canvas) {
@@ -121,7 +121,7 @@ export function createViewer(canvas) {
 
   async function doLoadCheckpoint(url) {
     try {
-      const mesh = new SplatMesh({ url, lod: LOD });
+      const mesh = new SplatMesh({ url, lod: LOD, ...PRECISION });
       await mesh.initialized;
       world.add(mesh);
       splat = discard(splat);

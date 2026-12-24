@@ -67,7 +67,7 @@ async function show(blob, name, fileType) {
   currentUrl = URL.createObjectURL(blob);
   try {
     const mesh = await viewer.loadSplat(currentUrl, fileType);
-    const count = mesh?.packedSplats?.numSplats ?? mesh?.numSplats;
+    const count = mesh?.extSplats?.numSplats ?? mesh?.numSplats;
     fileName.textContent = name;
     fileSize.textContent = humanSize(blob.size);
     fileRow.hidden = false;

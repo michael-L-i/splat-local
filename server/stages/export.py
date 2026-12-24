@@ -25,8 +25,8 @@ _INSTALL_TIMEOUT = 180
 # NaN/Inf/degenerate gaussians removed. No quality decision is ever applied here.
 _ARCHIVE_NAMES = ("scene.ply", "scene.spz")
 
-# The view artifact is what the browser loads: same scene, filtered and reordered so it is
-# cheap to render. Anything we do to it costs nothing in what the user actually keeps.
+# The view artifact is what the browser loads: same splats, compressed and reordered so they
+# are quick to load and render.
 _VIEW_NAME = "scene-view.sog"
 
 
@@ -103,12 +103,11 @@ def run(job, work: Path, preset):
                 files.append(path)
 
         job.update(message="building viewer scene", progress=0.6)
-        # Near-transparent splats are where the overdraw goes; Morton order improves
-        # render/sort locality. Both are view-only — the archive above is already written.
+        # Morton order improves render/sort locality. Nothing is filtered out: most splats are
+        # faint, and together they carry shading (docs/viewer-fidelity.md).
         view_ok = _transform(job, _VIEW_NAME, [
             str(checkpoint),
             "--filter-nan",
-            "--filter-value", f"opacity,gt,{preset.view_opacity_min}",
             "--morton-order",
             str(view_path),
         ])

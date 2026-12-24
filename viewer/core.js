@@ -24,6 +24,10 @@ import { SparkRenderer } from "@sparkjsdev/spark";
 // and already defaults the ratio to 1.5; this just says so.)
 export const LOD = 1.5;
 
+// Pass these to every SplatMesh. Spark's default packs a splat into 16 bytes: half-float
+// centres, colours clipped to a fixed range. This is the 32-byte form without that loss.
+export const PRECISION = { extSplats: true };
+
 const MOBILE = window.matchMedia?.("(pointer: coarse)").matches ?? false;
 const LOD_SPLAT_COUNT = MOBILE ? 4e5 : 1.5e6; // per-frame splat budget
 
@@ -111,7 +115,15 @@ export function createRig(canvas, { idleSpin = false } = {}) {
   // multisampling to resolve, so it buys nothing and costs bandwidth everywhere.
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
   // SparkRenderer is required for SplatMesh to draw at all.
-  scene.add(new SparkRenderer({ renderer, lodSplatCount: LOD_SPLAT_COUNT }));
+  scene.add(new SparkRenderer({
+    renderer,
+    lodSplatCount: LOD_SPLAT_COUNT,
+    accumExtSplats: true, // keep PRECISION through Spark's per-frame buffer too
+    // Blend in the order the trainer blended: by depth along the view axis. Spark sorts by
+    // distance from the eye, which swaps overlapping splats toward the edges of a wide view.
+    // Worth up to 2.7 dB against the captured frames; see docs/viewer-fidelity.md.
+    sortRadial: false,
+  }));
 
   // --- resolution ------------------------------------------------------------
   // Full device resolution, always. Rendering is fragment-bound rather than

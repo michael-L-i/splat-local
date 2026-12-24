@@ -5,7 +5,7 @@
 // and the frame loop come from the shared rig.
 import * as THREE from "three";
 import { SplatMesh } from "@sparkjsdev/spark";
-import { createRig, LOD, percentile } from "splat-viewer/core.js";
+import { createRig, LOD, PRECISION, percentile } from "splat-viewer/core.js";
 
 // Spark's SplatFileType values, keyed by extension. Needed because blob URLs
 // (drag-and-drop) carry no extension for Spark to sniff.
@@ -75,7 +75,7 @@ export function createViewer(canvas, { idleSpin = false } = {}) {
   // 10.8 at p70, then blows up to 221 by p95 — so anything looser than about
   // p75 frames mostly empty space.
   function fitToSplat(mesh) {
-    const packed = mesh.packedSplats ?? mesh;
+    const packed = mesh.extSplats ?? mesh.packedSplats ?? mesh;
     if (typeof packed.forEachSplat !== "function") return false;
 
     const pts = [];
@@ -125,7 +125,7 @@ export function createViewer(canvas, { idleSpin = false } = {}) {
     // nonLod keeps the un-decimated splats alongside the LOD tree; fitToSplat
     // samples them for framing, and without it the base PackedSplats comes back
     // empty and framing would silently fall back to the default pose.
-    const opts = { url, lod: LOD, nonLod: true };
+    const opts = { url, lod: LOD, nonLod: true, ...PRECISION };
     if (fileType) opts.fileType = fileType;
     const mesh = new SplatMesh(opts);
     await mesh.initialized;
