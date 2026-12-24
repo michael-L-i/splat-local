@@ -19,7 +19,7 @@ import numpy as np
 import pycolmap
 
 from ..pipeline import _kill_group
-from .sfm_common import cameras_json, write_sparse_ply
+from .sfm_common import cameras_json, make_upright, write_sparse_ply
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -330,6 +330,7 @@ def _solve(job, work: Path):
         )
     job.check_cancelled()
 
+    make_upright(best)
     model_dir = colmap_dir / "sparse" / "0"
     model_dir.mkdir(parents=True, exist_ok=True)
     best.write(model_dir)

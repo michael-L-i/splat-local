@@ -6,6 +6,7 @@
 import * as THREE from "three";
 import { SplatMesh } from "@sparkjsdev/spark";
 import { createRig, LOD, PRECISION, percentile } from "splat-viewer/core.js";
+import { cameraPath } from "splat-viewer/path.js";
 import { parsePLYAsync } from "splat-viewer/ply.js";
 
 export function createViewer(canvas) {
@@ -15,6 +16,19 @@ export function createViewer(canvas) {
   let pointCloud = null, frusta = null, splat = null;
   let frustaVisible = true;
   let loading = false, nextUrl = null, currentCheckpointUrl = null;
+  let path = null; // the captured camera path, once poses are known
+  let tourT = null; // seconds into the tour, or null when not touring
+  let steered = false; // the user has moved the camera: stop moving it for them
+  let onTourChange = () => {};
+
+  // Any deliberate input takes the camera back.
+  const takeOver = () => { steered = true; stopTour(); };
+  canvas.addEventListener("pointerdown", takeOver, { passive: true });
+  canvas.addEventListener("wheel", takeOver, { passive: true });
+  window.addEventListener("keydown", (e) => {
+    if (/^(input|select|textarea|button)$/i.test(document.activeElement?.tagName || "")) return;
+    if (/^(arrow(up|down|left|right)|[wasd])$/i.test(e.key)) takeOver();
+  });
 
   // Drop a layer and free its GPU memory. SplatMesh owns its buffers and cleans
   // up after itself; plain three.js objects need their geometry and material
@@ -53,6 +67,40 @@ export function createViewer(canvas) {
     controls.update();
   }
 
+  // Stand where the footage was shot. Splats are only good near the cameras that saw them,
+  // and for a room the outside view above is the back of a wall.
+  function viewAlongPath(t) {
+    const { position, forward } = path.at(t);
+    const reach = rig.radius * 0.5;
+    camera.position.set(position[0], -position[1], -position[2]);
+    controls.target.set(
+      position[0] + forward[0] * reach,
+      -(position[1] + forward[1] * reach),
+      -(position[2] + forward[2] * reach),
+    );
+    controls.update();
+    rig.invalidate();
+  }
+
+  function startTour() {
+    if (!path) return;
+    tourT = 0;
+    onTourChange(true);
+  }
+
+  function stopTour() {
+    if (tourT === null) return;
+    tourT = null;
+    onTourChange(false);
+  }
+
+  rig.onFrame((dt) => {
+    if (tourT === null) return;
+    tourT += dt;
+    viewAlongPath(Math.min(tourT / path.seconds, 1));
+    if (tourT >= path.seconds) stopTour();
+  });
+
   function loadSparse(url) {
     fetch(url)
       .then((r) => r.arrayBuffer())
@@ -78,7 +126,9 @@ export function createViewer(canvas) {
 
   function setCameras(cameras) {
     frusta = discard(frusta);
+    path = null;
     if (!cameras || !cameras.length) return;
+    path = cameraPath(cameras);
     const d = Math.max(rig.radius * 0.06, 0.05), hw = d * 0.5, hh = d * 0.375;
     const corners = [[-hw, -hh, -d], [hw, -hh, -d], [hw, hh, -d], [-hw, hh, -d]];
     const q = new THREE.Quaternion(), p = new THREE.Vector3(), v = new THREE.Vector3();
@@ -124,6 +174,7 @@ export function createViewer(canvas) {
       const mesh = new SplatMesh({ url, lod: LOD, ...PRECISION });
       await mesh.initialized;
       world.add(mesh);
+      if (!splat && path && !steered) viewAlongPath(0);
       splat = discard(splat);
       splat = mesh;
       currentCheckpointUrl = url;
@@ -144,8 +195,16 @@ export function createViewer(canvas) {
     currentCheckpointUrl = null;
     nextUrl = null;
     loading = false;
+    stopTour();
+    path = null;
+    steered = false;
     rig.resetView();
   }
 
-  return { loadSparse, setCameras, setFrustaVisible, loadCheckpoint, reset };
+  return {
+    loadSparse, setCameras, setFrustaVisible, loadCheckpoint, reset,
+    startTour, stopTour,
+    get touring() { return tourT !== null; },
+    onTourChange(fn) { onTourChange = fn; },
+  };
 }
