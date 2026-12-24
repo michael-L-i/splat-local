@@ -1,9 +1,10 @@
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 from fastapi.testclient import TestClient
@@ -73,7 +74,9 @@ class LibraryTests(unittest.TestCase):
 
     def test_every_finished_run_is_saved_even_when_it_fails(self):
         job = pipeline.Job("bad", "high", "colmap")
-        with patch("server.stages.frames.run", side_effect=RuntimeError("no video")):
+        # CI has no COLMAP; the pose stages only need the import to succeed here.
+        with patch.dict(sys.modules, {"pycolmap": Mock()}), \
+             patch("server.stages.frames.run", side_effect=RuntimeError("no video")):
             pipeline._run_sync(job)
         state = json.loads((self.jobs / "bad" / "job.json").read_text())["state"]
         self.assertEqual(state["stage"], "error")
