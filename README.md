@@ -64,6 +64,8 @@ video ──▶ sharp frames ──▶ camera poses ──▶ splat training ─
 ./run.sh          # serves http://127.0.0.1:8000
 ```
 
+Something not working? `./run.sh doctor` runs every tool the pipeline needs and prints the fix for any that fail.
+
 No Mac, or nothing to install? The [browser creator](https://michael-l-i.github.io/splat-local/create/)
 ([source](browser/README.md)) runs video decoding, a small camera solver and Brush
 training entirely in desktop Chrome/Edge. It is experimental and lower-resolution,
@@ -118,7 +120,7 @@ Why the gate exists, what it checks, and the held-out-view PSNR behind the defau
 ## Notes
 
 - Optional DA3 pose backend: `uv sync --group da3` (Python 3.12 venv, installs PyTorch). Uses `depth-anything/DA3-LARGE` by default; override with `DA3_MODEL=depth-anything/DA3-SMALL ./run.sh` for speed.
-- Optional `.spz` archive + `.sog` viewer export uses `npx @playcanvas/splat-transform` (needs Node). Without it you still get the raw `scene.ply`.
+- Optional `.spz` archive + `.sog` viewer export uses `npx @playcanvas/splat-transform` (needs Node 22+). Without it you still get the raw `scene.ply`.
 - Why not LingBot-World? It's an image→video *world generator* (28B params, CUDA-only, no 3D output) — the wrong tool for video→3D reconstruction, and it can't run on a Mac. This project uses the reconstruction stack that modern world-model papers themselves use for geometry.
 
 ## Privacy

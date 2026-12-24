@@ -37,6 +37,12 @@ function humanSize(bytes) {
   return `${n.toFixed(u === 0 ? 0 : 1)} ${units[u]}`;
 }
 
+function escapeHTML(text) {
+  const el = document.createElement("span");
+  el.textContent = text;
+  return el.innerHTML;
+}
+
 // Prefer the local blob: the tab that uploaded already holds the bytes, so there
 // is no reason to pull them back off the server. A reload or a second tab has
 // only the job id, and falls back to the copy the job wrote to disk.
@@ -74,6 +80,7 @@ function mount(panel) {
 function mountIdle() {
   sidebar.innerHTML = `
     <div class="eyebrow">new reconstruction</div>
+    <div class="setup-warning" id="setupWarning" hidden></div>
     <div class="dropzone" id="dropzone" tabindex="0">
       <div class="glyph">⌁</div>
       <div class="hint">Drop a video, or click to browse</div>
@@ -118,6 +125,21 @@ function mountIdle() {
   fileInput.onchange = () => { if (fileInput.files[0]) handleFile(fileInput.files[0]); };
   els.startBtn.addEventListener("click", startJob);
   if (selectedFile) renderVideoPreview();
+  checkSetup();
+}
+
+// Say what is broken before the upload, not after it.
+async function checkSetup() {
+  const slot = $("setupWarning");
+  try {
+    const { ok, checks } = await (await fetch("/api/health")).json();
+    if (ok || !slot.isConnected) return;
+    slot.innerHTML = "<strong>Setup needs attention</strong>" + checks
+      .filter((c) => c.required && !c.ok)
+      .map((c) => `<div>${escapeHTML(c.name)}: run <code>${escapeHTML(c.fix)}</code></div>`)
+      .join("");
+    slot.hidden = false;
+  } catch { /* the job itself will report what is wrong */ }
 }
 
 function handleFile(file) {
@@ -135,7 +157,7 @@ function handleFile(file) {
 function renderVideoPreview() {
   els.previewSlot.innerHTML = videoPlayerHTML(
     videoSrc(),
-    `<span>${selectedFile.name} · ${humanSize(selectedFile.size)}</span><button id="clearBtn">remove</button>`,
+    `<span>${escapeHTML(selectedFile.name)} · ${humanSize(selectedFile.size)}</span><button id="clearBtn">remove</button>`,
   );
   $("clearBtn").addEventListener("click", () => {
     if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = null; }

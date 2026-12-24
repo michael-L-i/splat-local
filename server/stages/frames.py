@@ -6,20 +6,33 @@ from PIL import Image
 
 from ..pipeline import run_subprocess
 
-_SHARP_FRAMES_BIN = str(Path(sys.executable).parent / "sharp-frames")
+# Through the interpreter, not the `sharp-frames` launcher next to it: launchers hard-code the
+# virtualenv's original path, so moving the checkout broke them, and the only symptom was
+# evenly spaced frames instead of sharp ones.
+_SHARP_FRAMES = [sys.executable, "-c", "from sharp_frames.sharp_frames import main; main()"]
 
 
 def _ffprobe_duration(video: Path) -> float:
-    out = subprocess.run(
-        [
-            "ffprobe", "-v", "error",
-            "-show_entries", "format=duration",
-            "-of", "default=noprint_wrappers=1:nokey=1",
-            str(video),
-        ],
-        capture_output=True, text=True, check=True,
-    )
-    return float(out.stdout.strip())
+    try:
+        out = subprocess.run(
+            [
+                "ffprobe", "-v", "error",
+                "-show_entries", "format=duration",
+                "-of", "default=noprint_wrappers=1:nokey=1",
+                str(video),
+            ],
+            capture_output=True, text=True,
+        )
+    except FileNotFoundError:
+        raise RuntimeError("ffmpeg is not installed. Run: brew install ffmpeg") from None
+    if "Library not loaded" in out.stderr:
+        raise RuntimeError("ffmpeg is installed but broken. Run: brew upgrade ffmpeg")
+    try:
+        return float(out.stdout.strip())
+    except ValueError:
+        raise RuntimeError(
+            "could not read this video. Is it a complete MP4, MOV or WebM file?"
+        ) from None
 
 
 def _ffmpeg_fallback(job, video: Path, out_dir: Path, n_frames: int):
@@ -44,7 +57,7 @@ def run(job, work: Path, preset):
     fps = min(30, max(10, -(-3 * preset.frames // max(int(duration), 1))))
     try:
         run_subprocess(job, [
-            _SHARP_FRAMES_BIN, str(video), str(out_dir),
+            *_SHARP_FRAMES, str(video), str(out_dir),
             "--fps", str(fps),
             "--min-buffer", "2",
             "--num-frames", str(preset.frames),

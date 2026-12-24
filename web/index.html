@@ -34,6 +34,7 @@
     --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   html, body { height: 100%; }
   body {
     margin: 0;
@@ -194,6 +195,9 @@
   .btn-primary:hover { border-color: var(--accent); filter: brightness(1.08); }
   .btn-danger { color: var(--bad); }
   .btn-danger:hover { border-color: var(--bad); }
+  .setup-warning { border: 1px solid var(--bad); border-radius: 3px; padding: 10px 12px; font-size: 12px; line-height: 1.6; color: var(--text-dim); }
+  .setup-warning strong { display: block; color: var(--text); }
+  .setup-warning code { font-family: var(--font-mono); color: var(--accent); }
   .inline-msg { font-family: var(--font-mono); font-size: 11px; color: var(--bad); min-height: 14px; }
 
   /* ---------- dropzone ---------- */
@@ -274,6 +278,7 @@
   .artifact .size { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-faint); }
   .artifact a.btn { padding: 6px 10px; font-size: 10px; }
 
+  #errorMsg { white-space: pre-line; overflow-wrap: anywhere; }
   .center-note { color: var(--text-dim); font-size: 13px; line-height: 1.6; }
   .checkbox-row { display: flex; align-items: center; gap: 6px; }
   .checkbox-row input { accent-color: var(--accent); }
