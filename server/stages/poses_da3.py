@@ -8,12 +8,23 @@ import shutil
 import sys
 from pathlib import Path
 
+import numpy as np
 import pycolmap
 
 from ..pipeline import run_subprocess
-from .sfm_common import cameras_json, write_sparse_ply
+from .sfm_common import cameras_json, make_upright, write_sparse_ply
+
+# DA3 returns a point per pixel, 7.6 million for 90 frames. Every one becomes a splat, and training
+# only slows down.
+_MAX_POINTS = 100_000
 
 DA3_MODEL = os.environ.get("DA3_MODEL", "depth-anything/DA3-LARGE")
+
+
+def _thin_points(recon) -> None:
+    ids = np.fromiter(recon.points3D.keys(), dtype=np.int64)
+    for point_id in np.random.default_rng(0).permutation(ids)[_MAX_POINTS:]:
+        recon.delete_point3D(int(point_id))
 
 
 def run(job, work: Path, preset):
@@ -29,7 +40,7 @@ def run(job, work: Path, preset):
     job.update(message="estimating poses with Depth Anything 3 (MPS)", progress=0.1)
     run_subprocess(job, [
         "env", "KMP_DUPLICATE_LIB_OK=TRUE",
-        str(da3_bin), "images", str(frames_dir),
+        sys.executable, str(Path(__file__).with_name("da3_cli.py")), "images", str(frames_dir),
         "--model-dir", DA3_MODEL,
         "--export-format", "colmap",
         "--export-dir", str(export_dir),
@@ -38,6 +49,8 @@ def run(job, work: Path, preset):
 
     job.update(message="arranging dataset", progress=0.8)
     recon = pycolmap.Reconstruction(export_dir)
+    _thin_points(recon)
+    make_upright(recon)
 
     dataset_dir = work / "dataset"
     model_dir = dataset_dir / "sparse" / "0"

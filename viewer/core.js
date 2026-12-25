@@ -24,10 +24,15 @@ import { SparkRenderer } from "@sparkjsdev/spark";
 // and already defaults the ratio to 1.5; this just says so.)
 export const LOD = 1.5;
 
+// Pass these to every SplatMesh. Spark's default packs a splat into 16 bytes: half-float
+// centres, colours clipped to a fixed range. This is the 32-byte form without that loss.
+export const PRECISION = { extSplats: true };
+
 const MOBILE = window.matchMedia?.("(pointer: coarse)").matches ?? false;
 const LOD_SPLAT_COUNT = MOBILE ? 4e5 : 1.5e6; // per-frame splat budget
 
 const HOME_POSITION = new THREE.Vector3(2.2, 1.4, 3.2);
+const HOME_FOV = 50;
 const DEFAULT_RADIUS = 3;
 
 // --- render scheduling -------------------------------------------------------
@@ -95,7 +100,7 @@ export function percentile(arr, p) {
 }
 
 // --- rig ---------------------------------------------------------------------
-export function createRig(canvas, { idleSpin = false } = {}) {
+export function createRig(canvas) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x0a0b0c);
 
@@ -104,14 +109,22 @@ export function createRig(canvas, { idleSpin = false } = {}) {
   world.rotation.x = Math.PI;
   scene.add(world);
 
-  const camera = new THREE.PerspectiveCamera(50, 1, 0.01, 1000);
+  const camera = new THREE.PerspectiveCamera(HOME_FOV, 1, 0.01, 1000);
   camera.position.copy(HOME_POSITION);
 
   // No MSAA: splats are alpha-blended point sprites with no geometric edges for
   // multisampling to resolve, so it buys nothing and costs bandwidth everywhere.
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
   // SparkRenderer is required for SplatMesh to draw at all.
-  scene.add(new SparkRenderer({ renderer, lodSplatCount: LOD_SPLAT_COUNT }));
+  scene.add(new SparkRenderer({
+    renderer,
+    lodSplatCount: LOD_SPLAT_COUNT,
+    accumExtSplats: true, // keep PRECISION through Spark's per-frame buffer too
+    // Blend in the order the trainer blended: by depth along the view axis. Spark sorts by
+    // distance from the eye, which swaps overlapping splats toward the edges of a wide view.
+    // Worth up to 2.7 dB against the captured frames; see docs/viewer-fidelity.md.
+    sortRadial: false,
+  }));
 
   // --- resolution ------------------------------------------------------------
   // Full device resolution, always. Rendering is fragment-bound rather than
@@ -137,8 +150,6 @@ export function createRig(canvas, { idleSpin = false } = {}) {
   // Scene scale, set by whichever framing the front end uses. Drives fly speed
   // and the front ends' own point/frustum sizing.
   let radius = DEFAULT_RADIUS;
-  let spinning = idleSpin;
-  let swayT = 0;
   const frameHooks = [];
 
   // Frames still owed to the screen. Positive means draw; invalidate() tops it
@@ -163,8 +174,8 @@ export function createRig(canvas, { idleSpin = false } = {}) {
   // background tab. Geometry is unchanged, so IntersectionObserver is blind to
   // it; the Page Visibility API is what fires. Browsers generally stop serving
   // requestAnimationFrame to hidden documents anyway, which makes this partly
-  // belt-and-braces — but it is two lines, it stops the idle sway banking time
-  // it never rendered, and it does not depend on that behaviour holding.
+  // belt-and-braces — but it is two lines, it stops a tour banking time it
+  // never rendered, and it does not depend on that behaviour holding.
   let onScreen = true;
   let pageVisible = document.visibilityState !== "hidden";
   const awake = () => FORCE_RENDER || (onScreen && pageVisible);
@@ -190,16 +201,14 @@ export function createRig(canvas, { idleSpin = false } = {}) {
     const t = document.activeElement;
     if (t && /^(input|select|textarea|button)$/i.test(t.tagName)) return;
     keys.add(k);
-    spinning = false;
     invalidate();
     e.preventDefault();
   });
   window.addEventListener("keyup", (e) => keys.delete(normKey(e)));
   window.addEventListener("blur", () => keys.clear());
 
-  // Any deliberate input ends the landing page's idle sway for good.
-  canvas.addEventListener("pointerdown", () => { spinning = false; invalidate(); }, { passive: true });
-  canvas.addEventListener("wheel", () => { spinning = false; invalidate(); }, { passive: true });
+  canvas.addEventListener("pointerdown", invalidate, { passive: true });
+  canvas.addEventListener("wheel", invalidate, { passive: true });
 
   const _dir = new THREE.Vector3(), _right = new THREE.Vector3(),
         _move = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
@@ -244,17 +253,6 @@ export function createRig(canvas, { idleSpin = false } = {}) {
   new ResizeObserver(resize).observe(canvas.parentElement);
   resize();
 
-  function idleSway(dt) {
-    // Sway, don't orbit. A continuous orbit drifts off the framing the front end
-    // picked and ends up staring at a wall; this stays within a few degrees of
-    // it while keeping the scene visibly alive.
-    const SWAY = 0.13, RATE = 0.42; // radians amplitude, radians/sec
-    swayT += dt;
-    const offset = camera.position.clone().sub(controls.target);
-    offset.applyAxisAngle(_up, SWAY * RATE * Math.cos(swayT * RATE) * dt);
-    camera.position.copy(controls.target).add(offset);
-  }
-
   let lastT = performance.now();
   (function animate(now = lastT) {
     requestAnimationFrame(animate);
@@ -269,7 +267,6 @@ export function createRig(canvas, { idleSpin = false } = {}) {
     // not drawn — skipping it would stall OrbitControls' damping and swallow
     // the change that should have woken the renderer in the first place.
     for (const hook of frameHooks) hook(dt);
-    if (spinning) { idleSway(dt); invalidate(); }
     if (keys.size) { updateNav(dt); invalidate(); }
     // Returns true when it actually moved the camera, which covers both the
     // drag itself and the damped glide afterwards.
@@ -298,10 +295,10 @@ export function createRig(canvas, { idleSpin = false } = {}) {
     // when the scene goes still. Exposed for tests and for hand-checking that
     // an idle viewer really has gone quiet.
     get framesDrawn() { return framesDrawn; },
-    stopSpin() { spinning = false; },
     resetView() {
       radius = DEFAULT_RADIUS;
       camera.position.copy(HOME_POSITION);
+      camera.fov = HOME_FOV;
       camera.near = 0.01;
       camera.far = 1000;
       camera.updateProjectionMatrix();

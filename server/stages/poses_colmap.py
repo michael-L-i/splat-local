@@ -7,14 +7,21 @@ selects automatically when the global solution does not hold up.
 The measurements behind that default — timings, held-out PSNR, and why registering every frame
 is not evidence enough on its own — are in docs/pose-mapper.md.
 """
+import json
 import os
 import shutil
+import subprocess
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pycolmap
 
-from .sfm_common import cameras_json, write_sparse_ply
+from ..pipeline import _kill_group
+from .sfm_common import cameras_json, make_upright, write_sparse_ply
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 # Mapper selection. "auto" runs GLOMAP first and falls back to the incremental
 # mapper when the quality gate rejects the global solution; "incremental" is the
@@ -197,6 +204,64 @@ def _incremental_mapping(job, colmap_dir: Path, db_path: Path, frames_dir: Path)
 
 
 def run(job, work: Path, preset):
+    """Run _solve in a process of its own, relaying its updates to the job.
+
+    COLMAP's mappers are single native calls that take minutes and cannot be interrupted, and
+    on a bad enough input they abort the process instead of raising. In the server's process
+    that means Cancel does nothing until mapping finishes, and a crash takes the app with it.
+    """
+    log_path = work / "colmap.log"
+    error = None
+    with log_path.open("w") as log:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "server.stages.poses_colmap", str(work.resolve())],
+            cwd=_PROJECT_ROOT, start_new_session=True,
+            stdout=subprocess.PIPE, stderr=log, text=True, bufsize=1,
+        )
+        job.proc = proc
+        if job.cancelled:  # cancelled between the last check and now
+            _kill_group(proc)
+        try:
+            for line in proc.stdout:
+                try:
+                    fields = json.loads(line)
+                except ValueError:
+                    continue  # native code printing to stdout
+                error = fields.pop("error", None) or error
+                if "sparse_file" in fields:
+                    fields["sparse_url"] = job.file_url(fields.pop("sparse_file"))
+                if fields:
+                    job.update(**fields)
+            proc.wait()
+        finally:
+            _kill_group(proc)
+            job.proc = None
+    job.check_cancelled()
+    if error:
+        raise RuntimeError(error)
+    if proc.returncode != 0:
+        raise RuntimeError(f"COLMAP stopped unexpectedly (status {proc.returncode}). See {log_path}")
+
+
+def _worker(work: Path) -> int:
+    out = os.fdopen(os.dup(1), "w", buffering=1)
+    os.dup2(2, 1)  # anything COLMAP prints goes to the log, not into the messages
+
+    def update(**fields):
+        out.write(json.dumps(fields) + "\n")
+
+    job = SimpleNamespace(update=update, check_cancelled=lambda: None)
+    try:
+        _solve(job, work)
+    except Exception as exc:
+        import traceback
+        traceback.print_exc()
+        update(error=str(exc) or type(exc).__name__)
+        return 1
+    return 0
+
+
+def _solve(job, work: Path):
     frames_dir = work / "frames"
     n_frames = len(list(frames_dir.glob("*.jpg")))
 
@@ -265,6 +330,7 @@ def run(job, work: Path, preset):
         )
     job.check_cancelled()
 
+    make_upright(best)
     model_dir = colmap_dir / "sparse" / "0"
     model_dir.mkdir(parents=True, exist_ok=True)
     best.write(model_dir)
@@ -284,6 +350,10 @@ def run(job, work: Path, preset):
     job.update(
         progress=1.0,
         message=f"registered {registered}/{n_frames} frames",
-        sparse_url=job.file_url("sparse.ply"),
+        sparse_file="sparse.ply",
         cameras=cameras,
     )
+
+
+if __name__ == "__main__":
+    raise SystemExit(_worker(Path(sys.argv[1])))

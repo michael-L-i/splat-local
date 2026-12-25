@@ -188,9 +188,9 @@ def machine_info() -> dict:
 def sharp_frames_runs() -> bool:
     """The frames stage quietly falls back to evenly spaced ffmpeg frames when sharp-frames
     cannot start (a venv whose scripts point at a moved checkout, say). Say so up front."""
-    from server.stages.frames import _SHARP_FRAMES_BIN
+    from server.stages.frames import _SHARP_FRAMES
     try:
-        subprocess.run([_SHARP_FRAMES_BIN, "--help"], capture_output=True, timeout=120, check=True)
+        subprocess.run([*_SHARP_FRAMES, "--help"], capture_output=True, timeout=120, check=True)
         return True
     except (OSError, subprocess.SubprocessError):
         return False

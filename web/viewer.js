@@ -5,8 +5,9 @@
 // them. Scene setup, navigation and the frame loop come from the shared rig.
 import * as THREE from "three";
 import { SplatMesh } from "@sparkjsdev/spark";
-import { createRig, LOD, percentile } from "splat-viewer/core.js";
+import { createRig, LOD, PRECISION, percentile } from "splat-viewer/core.js";
 import { parsePLYAsync } from "splat-viewer/ply.js";
+import { createTour } from "splat-viewer/tour.js";
 
 export function createViewer(canvas) {
   const rig = createRig(canvas);
@@ -15,6 +16,7 @@ export function createViewer(canvas) {
   let pointCloud = null, frusta = null, splat = null;
   let frustaVisible = true;
   let loading = false, nextUrl = null, currentCheckpointUrl = null;
+  const tour = createTour(rig, canvas);
 
   // Drop a layer and free its GPU memory. SplatMesh owns its buffers and cleans
   // up after itself; plain three.js objects need their geometry and material
@@ -78,6 +80,7 @@ export function createViewer(canvas) {
 
   function setCameras(cameras) {
     frusta = discard(frusta);
+    tour.setCameras(cameras);
     if (!cameras || !cameras.length) return;
     const d = Math.max(rig.radius * 0.06, 0.05), hw = d * 0.5, hh = d * 0.375;
     const corners = [[-hw, -hh, -d], [hw, -hh, -d], [hw, hh, -d], [-hw, hh, -d]];
@@ -121,9 +124,10 @@ export function createViewer(canvas) {
 
   async function doLoadCheckpoint(url) {
     try {
-      const mesh = new SplatMesh({ url, lod: LOD });
+      const mesh = new SplatMesh({ url, lod: LOD, ...PRECISION });
       await mesh.initialized;
       world.add(mesh);
+      if (!splat) tour.showStart();
       splat = discard(splat);
       splat = mesh;
       currentCheckpointUrl = url;
@@ -144,8 +148,9 @@ export function createViewer(canvas) {
     currentCheckpointUrl = null;
     nextUrl = null;
     loading = false;
+    tour.setCameras(null);
     rig.resetView();
   }
 
-  return { loadSparse, setCameras, setFrustaVisible, loadCheckpoint, reset };
+  return { loadSparse, setCameras, setFrustaVisible, loadCheckpoint, reset, tour };
 }

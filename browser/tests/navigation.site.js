@@ -36,6 +36,8 @@ test('interactive demo and local file viewer still work', async ({ page }) => {
   await expect(page.locator('#veil')).toHaveClass(/hidden/, { timeout: 60000 });
   await expect.poll(async () => (await page.locator('#canvas').screenshot()).length, { timeout: 30000 }).toBeGreaterThan(20000);
   await page.screenshot({ path: 'test-results/site-home.png', fullPage: true });
+  // Opens where the footage was shot, with its lens, not from the guessed 50 degree view.
+  expect(await page.evaluate(() => window.__splatRig.camera.fov)).toBeGreaterThan(55);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: 'test-results/site-mobile.png', fullPage: true });
   await page.setViewportSize({ width: 1440, height: 960 });

@@ -1,19 +1,48 @@
 import asyncio
 import json
+import os
 import shutil
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import pipeline
+from . import doctor, pipeline
 from .presets import DEFAULT_PRESET, PRESETS
 from .pipeline import Job
 
-app = FastAPI()
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    yield
+    pipeline.shutdown()
+
+
+app = FastAPI(lifespan=lifespan)
+
+# Binding to 127.0.0.1 keeps other machines out, not other websites: any page open in the
+# same browser can send requests here. Answer only to a local name (which stops DNS
+# rebinding from reading videos and scenes) and refuse posts that come from another site.
+_ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1"} | {
+    h.strip() for h in os.environ.get("SPLAT_ALLOWED_HOSTS", "").split(",") if h.strip()
+}
+
+
+@app.middleware("http")
+async def local_only(request: Request, call_next):
+    host = request.headers.get("host", "")
+    if urlsplit(f"//{host}").hostname not in _ALLOWED_HOSTS:
+        return JSONResponse({"detail": "unknown host; see SPLAT_ALLOWED_HOSTS"}, 403)
+    origin = request.headers.get("origin")
+    if origin and request.method not in ("GET", "HEAD") and urlsplit(origin).netloc != host:
+        return JSONResponse({"detail": "cross-origin request refused"}, 403)
+    return await call_next(request)
+
 
 # Every job this process has seen, running or finished, so its state and files
 # stay reachable after it ends. Which one is *running* is pipeline's to say.
@@ -34,7 +63,7 @@ async def create_job(
         raise HTTPException(400, f"unknown pose_backend '{pose_backend}'")
 
     job_id = uuid4().hex[:12]
-    job = Job(job_id, preset, pose_backend)
+    job = Job(job_id, preset, pose_backend, name=Path(video.filename or "").stem[:80])
     if not pipeline.try_start(job):
         raise HTTPException(409, "a job is already running")
 
@@ -44,7 +73,8 @@ async def create_job(
         job.work.mkdir(parents=True, exist_ok=True)
         ext = Path(video.filename or "input.mp4").suffix or ".mp4"
         with (job.work / f"input{ext}").open("wb") as f:
-            shutil.copyfileobj(video.file, f)
+            # Off the event loop: a 4K clip is gigabytes, and every other tab waits on it.
+            await asyncio.to_thread(shutil.copyfileobj, video.file, f)
     except Exception:
         pipeline.release(job)
         raise
@@ -62,6 +92,48 @@ async def create_job(
     return {"job_id": job_id}
 
 
+def _discover() -> None:
+    """Pick up scenes from earlier sessions and from the command line."""
+    for work in pipeline.saved_job_dirs():
+        if work.name not in JOBS and (job := pipeline.load(work)):
+            JOBS[job.id] = job
+
+
+def _find(job_id: str) -> Job:
+    if job_id not in JOBS:
+        _discover()
+    if job_id not in JOBS:
+        raise HTTPException(404, "job not found")
+    return JOBS[job_id]
+
+
+@app.get("/api/jobs")
+def list_jobs():
+    """Finished jobs, newest first. Just enough of each to draw a list."""
+    _discover()
+    keys = ("job_id", "name", "preset", "created", "seconds", "stage", "thumb_url")
+    states = [job.snapshot()[0] for job in list(JOBS.values()) if not job.running]
+    return sorted(({k: s.get(k) for k in keys} for s in states),
+                  key=lambda s: s["created"] or 0, reverse=True)
+
+
+@app.delete("/api/jobs/{job_id}")
+def delete_job(job_id: str):
+    """Delete a job and everything in its folder, including the uploaded video."""
+    job = _find(job_id)
+    if job.running:
+        raise HTTPException(409, "job is still running")
+    shutil.rmtree(job.work)
+    JOBS.pop(job_id, None)
+    return {"deleted": job_id}
+
+
+@app.get("/api/health")
+def health():
+    """Whether the tools a reconstruction needs are working, and how to fix them if not."""
+    return doctor.report()
+
+
 @app.get("/api/jobs/active")
 async def active_job():
     """The running job, if any — lets a fresh tab attach to a run in progress."""
@@ -70,18 +142,14 @@ async def active_job():
 
 @app.get("/api/jobs/{job_id}")
 async def get_job(job_id: str):
-    job = JOBS.get(job_id)
-    if job is None:
-        raise HTTPException(404, "job not found")
+    job = _find(job_id)
     state, _ = job.snapshot()
     return state
 
 
 @app.get("/api/jobs/{job_id}/events")
 async def job_events(job_id: str, request: Request):
-    job = JOBS.get(job_id)
-    if job is None:
-        raise HTTPException(404, "job not found")
+    job = _find(job_id)
 
     async def stream():
         last_version = None
@@ -106,9 +174,7 @@ async def job_events(job_id: str, request: Request):
 
 @app.post("/api/jobs/{job_id}/cancel")
 async def cancel_job(job_id: str):
-    job = JOBS.get(job_id)
-    if job is None:
-        raise HTTPException(404, "job not found")
+    job = _find(job_id)
     job.cancel()
     state, _ = job.snapshot()
     return state
@@ -116,9 +182,7 @@ async def cancel_job(job_id: str):
 
 @app.get("/api/jobs/{job_id}/files/{path:path}")
 async def job_file(job_id: str, path: str):
-    job = JOBS.get(job_id)
-    if job is None:
-        raise HTTPException(404, "job not found")
+    job = _find(job_id)
     root = job.work.resolve()
     target = (root / path).resolve()
     if root not in target.parents and target != root:

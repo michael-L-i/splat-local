@@ -34,6 +34,7 @@
     --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   html, body { height: 100%; }
   body {
     margin: 0;
@@ -106,10 +107,10 @@
   }
   .viewport-hud .line { margin-bottom: 3px; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
   .viewport-hud .line b { color: var(--text); font-weight: 600; }
-  .frusta-toggle {
-    position: absolute;
-    top: 14px;
-    right: 14px;
+  .view-tools { position: absolute; top: 14px; right: 14px; display: flex; gap: 8px; }
+  button.view-tool { cursor: pointer; }
+  button.view-tool:hover { border-color: var(--accent); color: var(--text); }
+  .view-tool {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -117,7 +118,7 @@
     font-size: 11px;
     color: var(--text-dim);
     letter-spacing: 0.04em;
-    background: rgba(10,11,12,.55);
+    background: rgba(10,11,12,.78);
     padding: 5px 8px;
     border: 1px solid var(--border);
     border-radius: 3px;
@@ -131,7 +132,7 @@
     font-size: 11px;
     color: var(--text-dim);
     letter-spacing: 0.04em;
-    background: rgba(10,11,12,.55);
+    background: rgba(10,11,12,.78);
     padding: 5px 8px;
     border: 1px solid var(--border);
     border-radius: 3px;
@@ -185,6 +186,7 @@
     cursor: pointer;
     text-align: center;
     text-decoration: none;
+    color: var(--text);
     display: block;
   }
   .btn:hover { border-color: var(--accent); }
@@ -194,6 +196,9 @@
   .btn-primary:hover { border-color: var(--accent); filter: brightness(1.08); }
   .btn-danger { color: var(--bad); }
   .btn-danger:hover { border-color: var(--bad); }
+  .setup-warning { border: 1px solid var(--bad); border-radius: 3px; padding: 10px 12px; font-size: 12px; line-height: 1.6; color: var(--text-dim); }
+  .setup-warning strong { display: block; color: var(--text); }
+  .setup-warning code { font-family: var(--font-mono); color: var(--accent); }
   .inline-msg { font-family: var(--font-mono); font-size: 11px; color: var(--bad); min-height: 14px; }
 
   /* ---------- dropzone ---------- */
@@ -274,6 +279,23 @@
   .artifact .size { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-faint); }
   .artifact a.btn { padding: 6px 10px; font-size: 10px; }
 
+  #errorMsg { white-space: pre-line; overflow-wrap: anywhere; }
+  /* ---------- scene library ---------- */
+  .scenes { display: flex; flex-direction: column; gap: 6px; padding-top: 18px; border-top: 1px solid var(--border); }
+  .scenes .eyebrow { margin-bottom: 4px; }
+  .scene { display: flex; align-items: center; border: 1px solid var(--border); border-radius: 3px; background: var(--panel-2); }
+  .scene:hover { border-color: var(--border-hi); }
+  .scene button { background: none; border: none; cursor: pointer; }
+  .scene-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 6px; text-align: left; }
+  .scene-open > span:last-child { min-width: 0; }
+  .scene-open img, .scene-blank { width: 56px; height: 40px; object-fit: cover; border-radius: 2px; background: var(--border); flex: none; }
+  .scene .name, .scene .size { display: block; font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .scene .name { font-size: 12px; }
+  .scene .size { font-size: 10.5px; color: var(--text-dim); margin-top: 2px; }
+  .scene-delete { flex: none; padding: 10px; font-family: var(--font-mono); font-size: 10px; color: var(--text-faint); opacity: 0; }
+  .scene:hover .scene-delete, .scene:focus-within .scene-delete { opacity: 1; }
+  .scene-delete:hover, .scene-delete.sure { color: var(--bad); }
+
   .center-note { color: var(--text-dim); font-size: 13px; line-height: 1.6; }
   .checkbox-row { display: flex; align-items: center; gap: 6px; }
   .checkbox-row input { accent-color: var(--accent); }
@@ -290,10 +312,13 @@
     <main class="viewport" id="viewport">
       <canvas id="canvas"></canvas>
       <div class="viewport-hud" id="viewportHud"></div>
-      <label class="frusta-toggle" id="frustaToggle" hidden>
-        <input type="checkbox" id="frustaCheckbox" checked />
-        camera frusta
-      </label>
+      <div class="view-tools" id="viewTools" hidden>
+        <button class="view-tool" id="tourBtn" title="Fly along the path the video was filmed on" hidden>&#9654; tour</button>
+        <label class="view-tool">
+          <input type="checkbox" id="frustaCheckbox" checked />
+          camera frusta
+        </label>
+      </div>
       <div class="nav-hint">drag orbit · scroll zoom · WASD move · ←→ turn · ↑↓ look</div>
     </main>
   </div>

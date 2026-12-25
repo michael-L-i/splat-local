@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://michael-l-i.github.io/splat-local/sitemap.xml

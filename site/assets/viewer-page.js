@@ -3,6 +3,7 @@
 import { createViewer, fileTypeFor, FILE_TYPES } from "./viewer.js";
 
 const DEMO_URL = "./scenes/home.sog";
+const DEMO_CAMERAS_URL = "./scenes/home.cameras.json";
 
 const canvas = document.getElementById("canvas");
 const dropzone = document.getElementById("dropzone");
@@ -58,7 +59,7 @@ function releaseCurrent() {
   }
 }
 
-async function show(blob, name, fileType) {
+async function show(blob, name, fileType, cameras = null) {
   setError("");
   setStatus("active", "LOADING", `Decoding ${name}…`);
   showProgress(1);
@@ -66,8 +67,8 @@ async function show(blob, name, fileType) {
   releaseCurrent();
   currentUrl = URL.createObjectURL(blob);
   try {
-    const mesh = await viewer.loadSplat(currentUrl, fileType);
-    const count = mesh?.packedSplats?.numSplats ?? mesh?.numSplats;
+    const mesh = await viewer.loadSplat(currentUrl, fileType, cameras);
+    const count = mesh?.extSplats?.numSplats ?? mesh?.numSplats;
     fileName.textContent = name;
     fileSize.textContent = humanSize(blob.size);
     fileRow.hidden = false;
@@ -98,6 +99,7 @@ async function loadDemo() {
   setError("");
   setStatus("active", "LOADING", "Fetching the demo scene…");
   try {
+    const cameras = fetch(DEMO_CAMERAS_URL).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     const res = await fetch(DEMO_URL);
     if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
     const total = Number(res.headers.get("content-length")) || 0;
@@ -117,7 +119,7 @@ async function loadDemo() {
     } else {
       blob = await res.blob();
     }
-    await show(blob, "home.sog", FILE_TYPES.sog);
+    await show(blob, "home.sog", FILE_TYPES.sog, await cameras);
   } catch (e) {
     console.error("demo scene failed:", e);
     setError("Demo scene failed to load.");

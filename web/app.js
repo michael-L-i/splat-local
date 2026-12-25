@@ -5,7 +5,8 @@ const sidebar = $("sidebar");
 const statusDot = $("statusDot");
 const statusText = $("statusText");
 const viewportHud = $("viewportHud");
-const frustaToggle = $("frustaToggle");
+const viewTools = $("viewTools");
+const tourBtn = $("tourBtn");
 const frustaCheckbox = $("frustaCheckbox");
 const fileInput = $("fileInput");
 
@@ -27,7 +28,19 @@ let lastCheckpointUrl = null;
 let checkpointCount = 0;
 let lastCamerasCount = 0;
 
-frustaCheckbox.addEventListener("change", () => viewer.setFrustaVisible(frustaCheckbox.checked));
+function showFrusta(on) {
+  frustaCheckbox.checked = on;
+  viewer.setFrustaVisible(on);
+}
+
+frustaCheckbox.addEventListener("change", () => showFrusta(frustaCheckbox.checked));
+tourBtn.addEventListener("click", () => {
+  if (viewer.tour.touring) return viewer.tour.stop();
+  showFrusta(false); // the tour flies straight through them
+  viewer.tour.start();
+  tourBtn.blur(); // so WASD goes to the viewer, not the button
+});
+viewer.tour.onChange((on) => { tourBtn.textContent = on ? "\u25a0 stop" : "\u25b6 tour"; });
 
 function humanSize(bytes) {
   if (bytes == null) return "";
@@ -35,6 +48,12 @@ function humanSize(bytes) {
   let n = bytes, u = 0;
   while (n >= 1024 && u < units.length - 1) { n /= 1024; u++; }
   return `${n.toFixed(u === 0 ? 0 : 1)} ${units[u]}`;
+}
+
+function escapeHTML(text) {
+  const el = document.createElement("span");
+  el.textContent = text;
+  return el.innerHTML;
 }
 
 // Prefer the local blob: the tab that uploaded already holds the bytes, so there
@@ -74,6 +93,7 @@ function mount(panel) {
 function mountIdle() {
   sidebar.innerHTML = `
     <div class="eyebrow">new reconstruction</div>
+    <div class="setup-warning" id="setupWarning" hidden></div>
     <div class="dropzone" id="dropzone" tabindex="0">
       <div class="glyph">⌁</div>
       <div class="hint">Drop a video, or click to browse</div>
@@ -83,6 +103,7 @@ function mountIdle() {
     <div class="field">
       <label>Preset</label>
       <select id="presetSelect">
+        <option value="fast">Fast — ~1.5 min</option>
         <option value="preview">Preview — ~8 min</option>
         <option value="high" selected>High — ~14 min</option>
         <option value="max">Max — ~1 h</option>
@@ -97,6 +118,7 @@ function mountIdle() {
     </div>
     <button class="btn btn-primary" id="startBtn" disabled>Start reconstruction</button>
     <div class="inline-msg" id="startMsg"></div>
+    <div class="scenes" id="scenes" hidden></div>
   `;
   els = {
     dropzone: $("dropzone"),
@@ -118,6 +140,77 @@ function mountIdle() {
   fileInput.onchange = () => { if (fileInput.files[0]) handleFile(fileInput.files[0]); };
   els.startBtn.addEventListener("click", startJob);
   if (selectedFile) renderVideoPreview();
+  checkSetup();
+  listScenes();
+}
+
+const ago = (seconds) => {
+  const days = Math.floor((Date.now() / 1000 - seconds) / 86400);
+  if (days < 1) return "today";
+  if (days < 7) return days === 1 ? "yesterday" : `${days} days ago`;
+  return new Date(seconds * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+};
+
+async function listScenes() {
+  const slot = $("scenes");
+  let scenes;
+  try {
+    scenes = await (await fetch("/api/jobs")).json();
+  } catch { return; }
+  if (!slot.isConnected) return;
+  slot.hidden = !scenes.length;
+  slot.innerHTML = `<div class="eyebrow">your scenes</div>`;
+  for (const scene of scenes) {
+    const failed = scene.stage !== "done";
+    const row = document.createElement("div");
+    row.className = "scene";
+    row.innerHTML = `
+      <button class="scene-open">
+        ${scene.thumb_url ? `<img src="${scene.thumb_url}" alt="" loading="lazy" />` : `<span class="scene-blank"></span>`}
+        <span>
+          <span class="name">${escapeHTML(scene.name)}</span>
+          <span class="size">${[ago(scene.created), scene.preset, failed && (scene.stage === "error" ? "failed" : scene.stage)].filter(Boolean).join(" · ")}</span>
+        </span>
+      </button>
+      <button class="scene-delete" aria-label="Delete ${escapeHTML(scene.name)}">delete</button>`;
+    row.querySelector("img")?.addEventListener("error", (e) => { e.target.style.visibility = "hidden"; });
+    row.querySelector(".scene-open").addEventListener("click", () => openScene(scene.job_id));
+    // Deleting takes the source video with it, so ask once, in place.
+    const del = row.querySelector(".scene-delete");
+    del.addEventListener("click", async () => {
+      if (!del.classList.contains("sure")) {
+        del.classList.add("sure");
+        del.textContent = "delete files?";
+        setTimeout(() => { del.classList.remove("sure"); del.textContent = "delete"; }, 4000);
+        return;
+      }
+      const res = await fetch(`/api/jobs/${scene.job_id}`, { method: "DELETE" }).catch(() => null);
+      if (res?.ok) listScenes();
+    });
+    slot.appendChild(row);
+  }
+}
+
+function openScene(id) {
+  resetToIdle();
+  jobId = id;
+  sessionStorage.setItem("vts_job", id);
+  mount("running");
+  connectEvents(id);
+}
+
+// Say what is broken before the upload, not after it.
+async function checkSetup() {
+  const slot = $("setupWarning");
+  try {
+    const { ok, checks } = await (await fetch("/api/health")).json();
+    if (ok || !slot.isConnected) return;
+    slot.innerHTML = "<strong>Setup needs attention</strong>" + checks
+      .filter((c) => c.required && !c.ok)
+      .map((c) => `<div>${escapeHTML(c.name)}: run <code>${escapeHTML(c.fix)}</code></div>`)
+      .join("");
+    slot.hidden = false;
+  } catch { /* the job itself will report what is wrong */ }
 }
 
 function handleFile(file) {
@@ -135,7 +228,7 @@ function handleFile(file) {
 function renderVideoPreview() {
   els.previewSlot.innerHTML = videoPlayerHTML(
     videoSrc(),
-    `<span>${selectedFile.name} · ${humanSize(selectedFile.size)}</span><button id="clearBtn">remove</button>`,
+    `<span>${escapeHTML(selectedFile.name)} · ${humanSize(selectedFile.size)}</span><button id="clearBtn">remove</button>`,
   );
   $("clearBtn").addEventListener("click", () => {
     if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = null; }
@@ -177,18 +270,20 @@ function mountRunning() {
     els.cancelBtn.textContent = "Cancelling…";
     fetch(`/api/jobs/${jobId}/cancel`, { method: "POST" }).catch(() => {});
   });
-  frustaToggle.hidden = false;
+  viewTools.hidden = false;
 }
 
 function mountDone() {
   sidebar.innerHTML = `
     <div class="eyebrow">reconstruction complete</div>
-    <h2 class="panel-title">Scene ready</h2>
+    <h2 class="panel-title" id="sceneName">Scene ready</h2>
+    <div id="shareVideo"></div>
     <div class="artifact-list" id="artifactList"></div>
     <hr class="hr" />
     <button class="btn" id="newVideoBtn">New video</button>
   `;
-  els = { artifactList: $("artifactList") };
+  els = { artifactList: $("artifactList"), sceneName: $("sceneName"), shareVideo: $("shareVideo") };
+  viewTools.hidden = false;
   $("newVideoBtn").addEventListener("click", resetToIdle);
 }
 
@@ -249,11 +344,28 @@ function updateRunning(state) {
   }
 }
 
+// What each file is for, in the order most people want them. scene-view.sog is what the
+// viewer on this page loads, not something to keep.
+const ARTIFACTS = {
+  "flythrough.mp4": "Fly-through video",
+  "scene.html": "Interactive page · opens offline",
+  "scene.ply": "Full quality · for editors",
+  "scene.spz": "Compressed · same scene",
+};
+
 function updateDone(state) {
-  els.artifactList.innerHTML = (state.artifacts || []).map((a) => `
+  els.sceneName.textContent = state.name || "Scene ready";
+  const files = Object.keys(ARTIFACTS)
+    .map((name) => (state.artifacts || []).find((a) => a.name === name)).filter(Boolean);
+  const video = files.find((a) => a.name === "flythrough.mp4");
+  if (video && !els.shareVideo.firstChild) {
+    els.shareVideo.innerHTML = `<div class="video-preview"><video src="${video.url}" muted loop autoplay playsinline controls></video></div>`;
+  }
+  const slug = (state.name || "scene").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "scene";
+  els.artifactList.innerHTML = files.map((a) => `
     <div class="artifact">
-      <div><div class="name">${a.name}</div><div class="size">${humanSize(a.bytes)}</div></div>
-      <a class="btn" href="${a.url}" download>Download</a>
+      <div><div class="name">${ARTIFACTS[a.name]}</div><div class="size">.${a.name.split(".").pop()} · ${humanSize(a.bytes)}</div></div>
+      <a class="btn" href="${a.url}" download="${slug}.${a.name.split(".").pop()}">Download</a>
     </div>
   `).join("") || `<div class="center-note">No artifacts listed.</div>`;
 }
@@ -276,10 +388,14 @@ function updateViewer(state) {
   }
   if (state.checkpoint && state.checkpoint.url !== lastCheckpointUrl) {
     lastCheckpointUrl = state.checkpoint.url;
+    // The first splats also move the view in among the cameras, where their outlines
+    // would cover the scene.
+    if (!checkpointCount) showFrusta(false);
     checkpointCount++;
     viewer.loadCheckpoint(state.checkpoint.url);
+    tourBtn.hidden = !state.cameras?.length;
   }
-  viewportHud.innerHTML = state.checkpoint
+  viewportHud.innerHTML = state.checkpoint?.step && state.stage !== "done"
     ? `<div class="line">checkpoint <b>${checkpointCount}</b></div><div class="line">step <b>${state.checkpoint.step.toLocaleString()}</b> / ${state.checkpoint.total_steps.toLocaleString()}</div>`
     : "";
 }
@@ -304,7 +420,11 @@ function connectEvents(id) {
   es.addEventListener("open", () => {
     fetch(`/api/jobs/${id}`).then((r) => r.json()).then(render).catch(() => {});
   });
-  es.addEventListener("error", () => { /* browser retries automatically */ });
+  es.addEventListener("error", () => {
+    // Dropped connections are retried by the browser. A closed one was refused: the job is
+    // gone, deleted here or in another tab.
+    if (es?.readyState === EventSource.CLOSED) resetToIdle();
+  });
 }
 
 function startJob() {
@@ -351,9 +471,9 @@ function resetToIdle() {
   lastCheckpointUrl = null;
   checkpointCount = 0;
   lastCamerasCount = 0;
-  frustaToggle.hidden = true;
-  frustaCheckbox.checked = true;
-  viewer.setFrustaVisible(true);
+  viewTools.hidden = true;
+  tourBtn.hidden = true;
+  showFrusta(true);
   viewportHud.innerHTML = "";
   viewer.reset();
   mount("idle");
