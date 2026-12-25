@@ -3,6 +3,7 @@
 import { createViewer, FILE_TYPES } from "./viewer.js";
 
 const SCENE_URL = "./scenes/home.sog";
+const CAMERAS_URL = "./scenes/home.cameras.json";
 
 const canvas = document.getElementById("canvas");
 const veil = document.getElementById("veil");
@@ -39,7 +40,7 @@ async function fetchWithProgress(url, onProgress) {
 async function main() {
   let viewer;
   try {
-    viewer = createViewer(canvas, { idleSpin: !matchMedia('(prefers-reduced-motion: reduce)').matches });
+    viewer = createViewer(canvas);
   } catch (e) {
     console.error(e);
     fail("webgl unavailable");
@@ -48,6 +49,8 @@ async function main() {
 
   let objectUrl;
   try {
+    // The captured camera path. Without it the scene still loads, from a guessed viewpoint.
+    const cameras = fetch(CAMERAS_URL).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     const blob = await fetchWithProgress(SCENE_URL, (frac) => {
       veilFill.style.width = `${Math.round(frac * 100)}%`;
     });
@@ -55,8 +58,9 @@ async function main() {
     veilLabel.textContent = "building scene";
 
     objectUrl = URL.createObjectURL(blob);
-    await viewer.loadSplat(objectUrl, FILE_TYPES.sog);
+    await viewer.loadSplat(objectUrl, FILE_TYPES.sog, await cameras);
     veil.classList.add("hidden");
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) viewer.tour.start({ loop: true, pace: 0.5 });
   } catch (e) {
     console.error("hero scene failed to load:", e);
     fail("scene failed to load");
