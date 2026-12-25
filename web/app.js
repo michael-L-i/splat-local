@@ -118,6 +118,7 @@ function mountIdle() {
     </div>
     <button class="btn btn-primary" id="startBtn" disabled>Start reconstruction</button>
     <div class="inline-msg" id="startMsg"></div>
+    <div class="scenes" id="scenes" hidden></div>
   `;
   els = {
     dropzone: $("dropzone"),
@@ -140,6 +141,62 @@ function mountIdle() {
   els.startBtn.addEventListener("click", startJob);
   if (selectedFile) renderVideoPreview();
   checkSetup();
+  listScenes();
+}
+
+const ago = (seconds) => {
+  const days = Math.floor((Date.now() / 1000 - seconds) / 86400);
+  if (days < 1) return "today";
+  if (days < 7) return days === 1 ? "yesterday" : `${days} days ago`;
+  return new Date(seconds * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+};
+
+async function listScenes() {
+  const slot = $("scenes");
+  let scenes;
+  try {
+    scenes = await (await fetch("/api/jobs")).json();
+  } catch { return; }
+  if (!slot.isConnected) return;
+  slot.hidden = !scenes.length;
+  slot.innerHTML = `<div class="eyebrow">your scenes</div>`;
+  for (const scene of scenes) {
+    const failed = scene.stage !== "done";
+    const row = document.createElement("div");
+    row.className = "scene";
+    row.innerHTML = `
+      <button class="scene-open">
+        ${scene.thumb_url ? `<img src="${scene.thumb_url}" alt="" loading="lazy" />` : `<span class="scene-blank"></span>`}
+        <span>
+          <span class="name">${escapeHTML(scene.name)}</span>
+          <span class="size">${[ago(scene.created), scene.preset, failed && (scene.stage === "error" ? "failed" : scene.stage)].filter(Boolean).join(" · ")}</span>
+        </span>
+      </button>
+      <button class="scene-delete" aria-label="Delete ${escapeHTML(scene.name)}">delete</button>`;
+    row.querySelector("img")?.addEventListener("error", (e) => { e.target.style.visibility = "hidden"; });
+    row.querySelector(".scene-open").addEventListener("click", () => openScene(scene.job_id));
+    // Deleting takes the source video with it, so ask once, in place.
+    const del = row.querySelector(".scene-delete");
+    del.addEventListener("click", async () => {
+      if (!del.classList.contains("sure")) {
+        del.classList.add("sure");
+        del.textContent = "delete files?";
+        setTimeout(() => { del.classList.remove("sure"); del.textContent = "delete"; }, 4000);
+        return;
+      }
+      const res = await fetch(`/api/jobs/${scene.job_id}`, { method: "DELETE" }).catch(() => null);
+      if (res?.ok) listScenes();
+    });
+    slot.appendChild(row);
+  }
+}
+
+function openScene(id) {
+  resetToIdle();
+  jobId = id;
+  sessionStorage.setItem("vts_job", id);
+  mount("running");
+  connectEvents(id);
 }
 
 // Say what is broken before the upload, not after it.
@@ -219,12 +276,14 @@ function mountRunning() {
 function mountDone() {
   sidebar.innerHTML = `
     <div class="eyebrow">reconstruction complete</div>
-    <h2 class="panel-title">Scene ready</h2>
+    <h2 class="panel-title" id="sceneName">Scene ready</h2>
+    <div id="shareVideo"></div>
     <div class="artifact-list" id="artifactList"></div>
     <hr class="hr" />
     <button class="btn" id="newVideoBtn">New video</button>
   `;
-  els = { artifactList: $("artifactList") };
+  els = { artifactList: $("artifactList"), sceneName: $("sceneName"), shareVideo: $("shareVideo") };
+  viewTools.hidden = false;
   $("newVideoBtn").addEventListener("click", resetToIdle);
 }
 
@@ -285,11 +344,28 @@ function updateRunning(state) {
   }
 }
 
+// What each file is for, in the order most people want them. scene-view.sog is what the
+// viewer on this page loads, not something to keep.
+const ARTIFACTS = {
+  "flythrough.mp4": "Fly-through video",
+  "scene.html": "Interactive page · opens offline",
+  "scene.ply": "Full quality · for editors",
+  "scene.spz": "Compressed · same scene",
+};
+
 function updateDone(state) {
-  els.artifactList.innerHTML = (state.artifacts || []).map((a) => `
+  els.sceneName.textContent = state.name || "Scene ready";
+  const files = Object.keys(ARTIFACTS)
+    .map((name) => (state.artifacts || []).find((a) => a.name === name)).filter(Boolean);
+  const video = files.find((a) => a.name === "flythrough.mp4");
+  if (video && !els.shareVideo.firstChild) {
+    els.shareVideo.innerHTML = `<div class="video-preview"><video src="${video.url}" muted loop autoplay playsinline controls></video></div>`;
+  }
+  const slug = (state.name || "scene").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "scene";
+  els.artifactList.innerHTML = files.map((a) => `
     <div class="artifact">
-      <div><div class="name">${a.name}</div><div class="size">${humanSize(a.bytes)}</div></div>
-      <a class="btn" href="${a.url}" download>Download</a>
+      <div><div class="name">${ARTIFACTS[a.name]}</div><div class="size">.${a.name.split(".").pop()} · ${humanSize(a.bytes)}</div></div>
+      <a class="btn" href="${a.url}" download="${slug}.${a.name.split(".").pop()}">Download</a>
     </div>
   `).join("") || `<div class="center-note">No artifacts listed.</div>`;
 }
@@ -319,7 +395,7 @@ function updateViewer(state) {
     viewer.loadCheckpoint(state.checkpoint.url);
     tourBtn.hidden = !state.cameras?.length;
   }
-  viewportHud.innerHTML = state.checkpoint
+  viewportHud.innerHTML = state.checkpoint?.step && state.stage !== "done"
     ? `<div class="line">checkpoint <b>${checkpointCount}</b></div><div class="line">step <b>${state.checkpoint.step.toLocaleString()}</b> / ${state.checkpoint.total_steps.toLocaleString()}</div>`
     : "";
 }
@@ -344,7 +420,11 @@ function connectEvents(id) {
   es.addEventListener("open", () => {
     fetch(`/api/jobs/${id}`).then((r) => r.json()).then(render).catch(() => {});
   });
-  es.addEventListener("error", () => { /* browser retries automatically */ });
+  es.addEventListener("error", () => {
+    // Dropped connections are retried by the browser. A closed one was refused: the job is
+    // gone, deleted here or in another tab.
+    if (es?.readyState === EventSource.CLOSED) resetToIdle();
+  });
 }
 
 function startJob() {

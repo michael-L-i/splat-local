@@ -17,6 +17,7 @@ export function createViewer(canvas) {
   let frustaVisible = true;
   let loading = false, nextUrl = null, currentCheckpointUrl = null;
   let path = null; // the captured camera path, once poses are known
+  let lensFov = 50; // vertical, degrees
   let tourT = null; // seconds into the tour, or null when not touring
   let steered = false; // the user has moved the camera: stop moving it for them
   let onTourChange = () => {};
@@ -72,6 +73,10 @@ export function createViewer(canvas) {
   function viewAlongPath(t) {
     const { position, forward } = path.at(t);
     const reach = rig.radius * 0.5;
+    if (camera.fov !== lensFov) {
+      camera.fov = lensFov;
+      camera.updateProjectionMatrix();
+    }
     camera.position.set(position[0], -position[1], -position[2]);
     controls.target.set(
       position[0] + forward[0] * reach,
@@ -129,6 +134,8 @@ export function createViewer(canvas) {
     path = null;
     if (!cameras || !cameras.length) return;
     path = cameraPath(cameras);
+    // Same field of view as the footage: narrower magnifies the splats and looks soft.
+    lensFov = Math.min(80, Math.max(40, cameras[0].fov || camera.fov));
     const d = Math.max(rig.radius * 0.06, 0.05), hw = d * 0.5, hh = d * 0.375;
     const corners = [[-hw, -hh, -d], [hw, -hh, -d], [hw, hh, -d], [-hw, hh, -d]];
     const q = new THREE.Quaternion(), p = new THREE.Vector3(), v = new THREE.Vector3();
