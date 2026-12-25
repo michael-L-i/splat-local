@@ -13,7 +13,10 @@ if ! need ffmpeg; then
 elif ! ffmpeg -version >/dev/null 2>&1; then
   # On PATH but dead: a codec library it links to was upgraded underneath it.
   say "ffmpeg is installed but does not start. Repairing it"
-  brew upgrade ffmpeg || brew reinstall ffmpeg
+  # Judged by whether ffmpeg starts: brew also exits non-zero when some unrelated package that
+  # shares a library could not be upgraded.
+  brew upgrade ffmpeg || true
+  ffmpeg -version >/dev/null 2>&1 || brew reinstall ffmpeg
 fi
 need uv || { say "Installing uv"; brew install uv; }
 
