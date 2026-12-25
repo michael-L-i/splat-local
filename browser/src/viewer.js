@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { SplatMesh } from '@sparkjsdev/spark';
-import { createRig } from 'splat-viewer/core.js';
+import { createRig, PRECISION } from 'splat-viewer/core.js';
 import { cameraPoint, nerfTransform } from './geometry.js';
 
 export function createViewer(canvas) {
@@ -30,7 +30,7 @@ export function createViewer(canvas) {
     return `View ${viewIndex+1} / ${reconstruction.frames.length}`;
   };
   async function loadSplat(url, scene) {
-    const next = new SplatMesh({ url, fileType: 'ply' });
+    const next = new SplatMesh({ url, fileType: 'ply', ...PRECISION });
     try { await next.initialized; }
     catch (error) { next.dispose(); throw error; }
     clear(); mesh = next; reconstruction = scene;

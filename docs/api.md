@@ -47,7 +47,7 @@ Fields are null/absent until their stage produces them. `checkpoint` is what the
 ## Export artifacts
 
 - **Archive** — `scene.ply`, `scene.spz`: what the user downloads. Full resolution, SH3, only NaN/Inf/degenerate gaussians removed. No quality decision is applied.
-- **View** — `scene-view.sog`: what the viewer loads. Same scene with an opacity floor (`Preset.view_opacity_min`) and Morton reordering, so viewer-side cleanup never affects the download.
+- **View** — `scene-view.sog`: what the viewer loads. Same splats, compressed and Morton-reordered.
 
 Without Node (`npx`), only the raw `scene.ply` checkpoint copy is produced and the viewer keeps the last training checkpoint.
 
