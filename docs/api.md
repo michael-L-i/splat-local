@@ -3,6 +3,7 @@
 ## Endpoints
 
 - `POST /api/jobs` — multipart form: `video` (file), `preset` (`preview|high|max`, default `high`), `pose_backend` (`colmap|da3`, default `colmap`). Returns `{"job_id": str}`. 409 if a job is already running.
+- `GET /api/health` — `{"ok": bool, "checks": [{"name", "ok", "detail", "fix", "required"}]}`: whether each tool the pipeline runs actually starts. Same checks as `./run.sh doctor`.
 - `GET /api/jobs/active` — `{"job_id": str | null}` for the currently running job (lets any tab attach).
 - `GET /api/jobs/{id}` — JSON snapshot of job state (same shape as SSE `state` payload).
 - `GET /api/jobs/{id}/events` — SSE stream. On connect, emits current state, then updates.
@@ -10,6 +11,10 @@
 - `GET /api/jobs/{id}/files/{path}` — serves files from the job dir (frames, sparse.ply, checkpoints, exports).
 
 Static mounts, in match order: `/vendor/spark` and `/vendor/three` (the two viewer libraries only — `vendor/` also holds the ~5 GB Brush source tree), `/viewer` (the viewer engine shared with the demo site), then `/` -> `web/`.
+
+Requests must use a local host name, and anything but GET/HEAD must be same-origin; otherwise 403. This keeps other websites open in the same browser away from your videos. Behind a proxy or tunnel, list its host names in `SPLAT_ALLOWED_HOSTS` (comma-separated).
+
+A job that fails leaves the traceback and tool output in `jobs/{id}/error.log`.
 
 ## SSE events
 

@@ -7,12 +7,19 @@ from tempfile import TemporaryDirectory
 
 from ..pipeline import JobCancelled, run_subprocess
 
-_NPX_CMD = ["npx", "--yes", "@playcanvas/splat-transform"]
+# Pinned, along with the formats below. An unpinned npx picks up new major output formats the
+# day they ship: 3.x started writing SOG v3 and SPZ v4 by default, which the vendored Spark
+# draws as smeared splats and refuses to open, respectively. Bump this together with Spark.
+SPLAT_TRANSFORM = "@playcanvas/splat-transform@3.13.1"
+_NPX_CMD = ["npx", "--yes", SPLAT_TRANSFORM]
+_FORMAT_FLAGS = ["--sog-version", "2", "--spz-version", "3"]
 
 # Ceilings, not expectations: a 136K-splat scene converts in seconds and stats take ~0.1s.
 # They exist so a wedged splat-transform can never sit on a job forever.
 _TRANSFORM_TIMEOUT = 900
 _STATS_TIMEOUT = 120
+# The first call downloads the package, which takes longer than running it.
+_INSTALL_TIMEOUT = 180
 
 # The archive is what the user downloads and keeps: full resolution, SH3, and only
 # NaN/Inf/degenerate gaussians removed. No quality decision is ever applied here.
@@ -30,7 +37,7 @@ def _step_of(p: Path) -> int:
 
 def _npx_available() -> bool:
     try:
-        subprocess.run(_NPX_CMD + ["--version"], capture_output=True, text=True, timeout=30, check=True)
+        subprocess.run(_NPX_CMD + ["--version"], capture_output=True, text=True, timeout=_INSTALL_TIMEOUT, check=True)
         return True
     except Exception:
         return False
@@ -42,7 +49,7 @@ def _transform(job, name: str, args: list[str]) -> bool:
     try:
         with TemporaryDirectory(dir=target.parent, prefix=".export-") as temp:
             output = Path(temp) / target.name  # Keep the extension for format detection.
-            run_subprocess(job, _NPX_CMD + ["-w", *args[:-1], str(output)], timeout=_TRANSFORM_TIMEOUT)
+            run_subprocess(job, _NPX_CMD + ["-w", *_FORMAT_FLAGS, *args[:-1], str(output)], timeout=_TRANSFORM_TIMEOUT)
             if not output.is_file() or output.stat().st_size == 0:
                 raise RuntimeError("conversion produced no data")
             job.check_cancelled()
@@ -87,7 +94,9 @@ def run(job, work: Path, preset):
     stats: dict[str, dict] = {}
     view_path = exports_dir / _VIEW_NAME
 
-    if _npx_available():
+    if not _npx_available():
+        job.update(message="Node 22+ not available: exporting scene.ply only")
+    else:
         for name in _ARCHIVE_NAMES:
             path = exports_dir / name
             if _transform(job, name, [str(checkpoint), "--filter-nan", str(path)]) and path != scene_ply:

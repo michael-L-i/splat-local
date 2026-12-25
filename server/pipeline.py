@@ -3,6 +3,7 @@ import os
 import signal
 import subprocess
 import threading
+import traceback
 from pathlib import Path
 
 from . import presets
@@ -92,6 +93,8 @@ def run_subprocess(
         text=True,
     )
     job.proc = proc
+    if job.cancelled:  # cancelled between the last check and now: nobody else will kill it
+        _kill_group(proc)
     try:
         stdout, stderr = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -142,6 +145,38 @@ def active_job_id() -> str | None:
     return job.id if job is not None and job.running else None
 
 
+def _describe(exc: Exception) -> str:
+    """One readable reason. A CalledProcessError's own text is the whole command line and
+    none of what the tool said, so quote the tool's last line instead."""
+    if isinstance(exc, subprocess.CalledProcessError):
+        cmd = exc.cmd[0] if isinstance(exc.cmd, (list, tuple)) else exc.cmd
+        said = [line for line in (exc.stderr or exc.stdout or "").splitlines() if line.strip()]
+        return f"{Path(str(cmd)).name} failed: {said[-1].strip() if said else f'exit status {exc.returncode}'}"
+    return str(exc) or type(exc).__name__
+
+
+def _write_error_log(job: Job, exc: Exception) -> Path | None:
+    """Keep the traceback and tool output next to the job, for bug reports."""
+    text = "".join(traceback.format_exception(exc))
+    for name in ("stdout", "stderr"):
+        if output := getattr(exc, name, None):
+            text += f"\n--- {name} ---\n{output}"
+    path = job.work / "error.log"
+    try:
+        path.write_text(text)
+    except OSError:
+        return None
+    return path
+
+
+def shutdown() -> None:
+    """Stop the running job, if any. The tools run in their own process groups, so without
+    this Ctrl-C on the server leaves Brush training on the GPU with nobody listening."""
+    job = _active_job
+    if job is not None and job.running:
+        job.cancel()
+
+
 def _run_sync(job: Job):
     # Imported here, not at module scope: the stages import back from this
     # module for run_subprocess and JobCancelled.
@@ -169,7 +204,9 @@ def _run_sync(job: Job):
     except JobCancelled:
         job.update(stage="cancelled", message="cancelled")
     except Exception as exc:
-        job.update(stage="error", error=str(exc), message=str(exc))
+        log = _write_error_log(job, exc)
+        reason = _describe(exc)
+        job.update(stage="error", error=f"{reason}\n\nFull log: {log}" if log else reason, message=reason)
 
 
 async def start(job: Job):
