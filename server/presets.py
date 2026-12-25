@@ -13,6 +13,15 @@ class Preset:
 
 
 PRESETS = {
+    # For seeing whether a capture worked. Resolution is the lever: see docs/fast-preset.md.
+    "fast": Preset(
+        frames=90,
+        max_resolution=1024,
+        total_steps=4_000,
+        growth_stop=3_000,
+        max_splats=1_000_000,
+        export_every=250,
+    ),
     "preview": Preset(
         frames=100,
         max_resolution=1536,

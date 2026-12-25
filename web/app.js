@@ -5,7 +5,8 @@ const sidebar = $("sidebar");
 const statusDot = $("statusDot");
 const statusText = $("statusText");
 const viewportHud = $("viewportHud");
-const frustaToggle = $("frustaToggle");
+const viewTools = $("viewTools");
+const tourBtn = $("tourBtn");
 const frustaCheckbox = $("frustaCheckbox");
 const fileInput = $("fileInput");
 
@@ -27,7 +28,19 @@ let lastCheckpointUrl = null;
 let checkpointCount = 0;
 let lastCamerasCount = 0;
 
-frustaCheckbox.addEventListener("change", () => viewer.setFrustaVisible(frustaCheckbox.checked));
+function showFrusta(on) {
+  frustaCheckbox.checked = on;
+  viewer.setFrustaVisible(on);
+}
+
+frustaCheckbox.addEventListener("change", () => showFrusta(frustaCheckbox.checked));
+tourBtn.addEventListener("click", () => {
+  if (viewer.touring) return viewer.stopTour();
+  showFrusta(false); // the tour flies straight through them
+  viewer.startTour();
+  tourBtn.blur(); // so WASD goes to the viewer, not the button
+});
+viewer.onTourChange((on) => { tourBtn.textContent = on ? "\u25a0 stop" : "\u25b6 tour"; });
 
 function humanSize(bytes) {
   if (bytes == null) return "";
@@ -90,6 +103,7 @@ function mountIdle() {
     <div class="field">
       <label>Preset</label>
       <select id="presetSelect">
+        <option value="fast">Fast — ~1.5 min</option>
         <option value="preview">Preview — ~8 min</option>
         <option value="high" selected>High — ~14 min</option>
         <option value="max">Max — ~1 h</option>
@@ -199,7 +213,7 @@ function mountRunning() {
     els.cancelBtn.textContent = "Cancelling…";
     fetch(`/api/jobs/${jobId}/cancel`, { method: "POST" }).catch(() => {});
   });
-  frustaToggle.hidden = false;
+  viewTools.hidden = false;
 }
 
 function mountDone() {
@@ -298,8 +312,12 @@ function updateViewer(state) {
   }
   if (state.checkpoint && state.checkpoint.url !== lastCheckpointUrl) {
     lastCheckpointUrl = state.checkpoint.url;
+    // The first splats also move the view in among the cameras, where their outlines
+    // would cover the scene.
+    if (!checkpointCount) showFrusta(false);
     checkpointCount++;
     viewer.loadCheckpoint(state.checkpoint.url);
+    tourBtn.hidden = !state.cameras?.length;
   }
   viewportHud.innerHTML = state.checkpoint
     ? `<div class="line">checkpoint <b>${checkpointCount}</b></div><div class="line">step <b>${state.checkpoint.step.toLocaleString()}</b> / ${state.checkpoint.total_steps.toLocaleString()}</div>`
@@ -373,9 +391,9 @@ function resetToIdle() {
   lastCheckpointUrl = null;
   checkpointCount = 0;
   lastCamerasCount = 0;
-  frustaToggle.hidden = true;
-  frustaCheckbox.checked = true;
-  viewer.setFrustaVisible(true);
+  viewTools.hidden = true;
+  tourBtn.hidden = true;
+  showFrusta(true);
   viewportHud.innerHTML = "";
   viewer.reset();
   mount("idle");

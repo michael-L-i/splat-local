@@ -54,6 +54,7 @@ video ──▶ sharp frames ──▶ camera poses ──▶ splat training ─
 
 - **Poses**: [COLMAP](https://colmap.github.io) (`pycolmap`) with sequential matching + loop detection — best quality. Mapping runs on [GLOMAP](https://lpanaf.github.io/eccv24_glomap/)'s global solver, which is 1.2–2.0x faster than incremental mapping, with an automatic quality-gated fallback to the incremental mapper (see [Pose mapper](#pose-mapper)). Optional experimental backend: [Depth Anything 3](https://github.com/ByteDance-Seed/Depth-Anything-3) running on Apple's MPS — much faster, slightly lower fidelity.
 - **Training**: [Brush](https://github.com/ArthurBrussee/brush) — a Rust/Metal Gaussian-splat trainer that matches CUDA gsplat quality (MCMC densification, Mip-Splatting antialiasing, optional LPIPS loss). It exports `.ply` checkpoints throughout training, which the UI streams into a live [Spark](https://sparkjs.dev) viewer. The stream carries SH-truncated copies — dropping the SH bands above degree 1 sheds 36 of a checkpoint's 59 float properties, so previews are 2.6× smaller (a late checkpoint is ~45 MB instead of ~115 MB) and 2.6× cheaper to parse. The full-SH scene lands on screen the moment training ends.
+- **Levelling**: SfM picks its own axes, so scenes used to come out tilted; two of our three test clips were 18–24° off. The world is rotated so that the floor is level before training.
 - **Export**: two artifact families, split on purpose. The **archive** you download (`scene.ply`, `scene.spz`) is full resolution with SH3 and only NaN/degenerate gaussians dropped — no quality decisions applied. The **view** artifact (`scene-view.sog`) is the same scene compressed and Morton-reordered, which is what the browser loads.
 - **Everything runs on your Mac.** No cloud, no CUDA. (The [browser creator](browser/README.md) is a separate, smaller pipeline with the same rule: everything runs in the tab.)
 
@@ -75,6 +76,7 @@ Upload a video, pick a preset, watch it build. Presets:
 
 | Preset  | Frames | Res  | Steps | Poses    | Training   | Total             |
 |---------|--------|------|-------|----------|------------|-------------------|
+| Fast    | 90     | 1024 | 4k    | ~20 s    | ~50 s      | **~1.5 min** ³    |
 | Preview | 100    | 1536 | 10k   | ~1 min   | ~7 min     | ~8 min ¹          |
 | High    | 200    | 2048 | 18k   | 2–10 min | ~11 min    | **~14 min** ²     |
 | Max     | 250    | 2560 | 45k   | 10–20 min| ~35–50 min | ~45 min – 1.2 h ¹ |
@@ -82,6 +84,8 @@ Upload a video, pick a preset, watch it build. Presets:
 <sub>Measured on an M5 Pro MacBook Pro (18-core, 48 GB unified memory).</sub>
 
 <sub>² **High is the measured row**, end to end: 166 frames at 2048 px, 18k steps → 11 s frame selection + 2 m 18 s COLMAP + 10 m 53 s training = **13 m 22 s**. The demo GIFs above are from the same scene at the old 30k setting, which took 24 m 42 s — 30k was cut to 18k because held-out PSNR stops moving once densification stops, at no measurable quality cost ([docs/step-count.md](docs/step-count.md)).</sub>
+
+<sub>³ Two clips measured, video in to files out: 1 m 23 s and 1 m 40 s. Costs about 1.5 dB against High on the demo scene, more on busier ones ([docs/fast-preset.md](docs/fast-preset.md)). Use it to check a capture before leaving the room.</sub>
 
 <sub>¹ **Preview and Max are estimates, not measurements**, and the step rate is not a constant you can extrapolate from. Per-step cost rises with splat count, and splats keep growing until `growth_stop` — so the same scene trained at 2048 px averaged 22.6 steps/s over a 30k run but 27.6 steps/s over an 18k one, because the longer run spent half its life at full splat count. Max is the softest number in the table: 45k steps at 2560 px with LPIPS loss enabled, none of which the measured run exercised. Its range brackets a flat extrapolation at the low end and the LPIPS/resolution penalty at the high end.</sub>
 
@@ -145,4 +149,4 @@ Bug reports, failed captures and pull requests are welcome — see [CONTRIBUTING
 | `vendor/` | Brush binary, three.js and Spark builds |
 | `jobs/` | per-run work dirs (gitignored) |
 | `scripts/` | `eval.py` — held-out PSNR/SSIM harness, dev tooling only |
-| `docs/` | [API contract](docs/api.md), [pose mapper A/B](docs/pose-mapper.md), [step count](docs/step-count.md), [viewer cost](docs/viewer-cost.md), [viewer fidelity](docs/viewer-fidelity.md) |
+| `docs/` | [API contract](docs/api.md), [pose mapper A/B](docs/pose-mapper.md), [step count](docs/step-count.md), [fast preset](docs/fast-preset.md), [viewer cost](docs/viewer-cost.md), [viewer fidelity](docs/viewer-fidelity.md) |

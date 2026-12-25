@@ -11,7 +11,7 @@ from pathlib import Path
 import pycolmap
 
 from ..pipeline import run_subprocess
-from .sfm_common import cameras_json, write_sparse_ply
+from .sfm_common import cameras_json, make_upright, write_sparse_ply
 
 DA3_MODEL = os.environ.get("DA3_MODEL", "depth-anything/DA3-LARGE")
 
@@ -38,6 +38,7 @@ def run(job, work: Path, preset):
 
     job.update(message="arranging dataset", progress=0.8)
     recon = pycolmap.Reconstruction(export_dir)
+    make_upright(recon)
 
     dataset_dir = work / "dataset"
     model_dir = dataset_dir / "sparse" / "0"

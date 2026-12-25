@@ -107,10 +107,10 @@
   }
   .viewport-hud .line { margin-bottom: 3px; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
   .viewport-hud .line b { color: var(--text); font-weight: 600; }
-  .frusta-toggle {
-    position: absolute;
-    top: 14px;
-    right: 14px;
+  .view-tools { position: absolute; top: 14px; right: 14px; display: flex; gap: 8px; }
+  button.view-tool { cursor: pointer; }
+  button.view-tool:hover { border-color: var(--accent); color: var(--text); }
+  .view-tool {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -295,10 +295,13 @@
     <main class="viewport" id="viewport">
       <canvas id="canvas"></canvas>
       <div class="viewport-hud" id="viewportHud"></div>
-      <label class="frusta-toggle" id="frustaToggle" hidden>
-        <input type="checkbox" id="frustaCheckbox" checked />
-        camera frusta
-      </label>
+      <div class="view-tools" id="viewTools" hidden>
+        <button class="view-tool" id="tourBtn" title="Fly along the path the video was filmed on" hidden>&#9654; tour</button>
+        <label class="view-tool">
+          <input type="checkbox" id="frustaCheckbox" checked />
+          camera frusta
+        </label>
+      </div>
       <div class="nav-hint">drag orbit · scroll zoom · WASD move · ←→ turn · ↑↓ look</div>
     </main>
   </div>
